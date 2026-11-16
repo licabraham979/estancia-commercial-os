@@ -1,0 +1,12 @@
+{
+  "rewrites": [
+    {
+      "source": "/portafolio",
+      "destination": "/portafolio/index.html"
+    },
+    {
+      "source": "/inmobiliaria",
+      "destination": "/presentacion.svg"
+    }
+  ]
+}

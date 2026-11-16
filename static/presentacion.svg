@@ -1,0 +1,260 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ESTANCIA COMERCIAL · SERVICIOS INMOBILIARIOS
+  PROPIEDADES CON VALOR. SERVICIOS QUE LAS CONSERVAN.
+  Configura WhatsApp, sitio web, fotografías y propiedades reales
+  en el bloque CONFIG al inicio del <script>.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" id="root" viewBox="0 0 1200 2000" width="100%" height="2000" font-family="'Segoe UI',Arial,Helvetica,sans-serif">
+<title>Estancia Comercial – Servicios Inmobiliarios</title>
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#20344f"/><stop offset=".5" stop-color="#162439"/><stop offset="1" stop-color="#162439"/></linearGradient>
+  <radialGradient id="bgGlow" cx=".85" cy=".03" r=".55"><stop offset="0" stop-color="#E7A146" stop-opacity=".14"/><stop offset="1" stop-color="#E7A146" stop-opacity="0"/></radialGradient>
+  <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F3BD72"/><stop offset=".5" stop-color="#E7A146"/><stop offset="1" stop-color="#B96F20"/></linearGradient>
+  <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9c7bd"/><stop offset="1" stop-color="#F3EFE7"/></linearGradient>
+  <linearGradient id="sky2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#162439"/><stop offset=".7" stop-color="#8FAFC5"/><stop offset="1" stop-color="#E7A146"/></linearGradient>
+  <linearGradient id="grass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a6b5c"/><stop offset="1" stop-color="#162439"/></linearGradient>
+  <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#101a2a" stop-opacity="0"/><stop offset="1" stop-color="#101a2a" stop-opacity=".92"/></linearGradient>
+  <linearGradient id="sweepG" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#E7A146" stop-opacity="0"/><stop offset=".5" stop-color="#F8D59A" stop-opacity=".2"/><stop offset="1" stop-color="#E7A146" stop-opacity="0"/></linearGradient>
+  <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse" patternTransform="rotate(30)"><path d="M48 0H0V48" fill="none" stroke="#E7A146" stroke-opacity=".05"/></pattern>
+  <filter id="glow" x="-200%" y="-50%" width="500%" height="200%"><feGaussianBlur stdDeviation="6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<style>
+  svg{background:#162439}
+  .serif{font-family:Georgia,'Times New Roman',serif}
+  .card,.btn,.dot{cursor:pointer;outline:none}
+  .card,.btn{transition:transform .3s;transform-box:fill-box;transform-origin:center}
+  .card:hover,.card:focus-visible{transform:translateY(-5px)}
+  .btn:hover,.btn:focus-visible{transform:scale(1.025)}
+  .card .bg{transition:stroke .3s}
+  .card.sel .bg{stroke:#E7A146;stroke-width:3}
+  .card .badge{opacity:0;transition:opacity .3s}
+  .card.sel .badge{opacity:1}
+  .pulse{animation:pulse 2.6s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.1}50%{opacity:.7}}
+  .scene{opacity:0;transition:opacity 1.4s ease}
+  .scene.on{opacity:1}
+  .kb{transform-box:fill-box;transform-origin:50% 60%}
+  .scene.on .kb,.scene.out .kb{animation:kb 10s ease-out forwards}
+  @keyframes kb{from{transform:scale(1)}to{transform:scale(1.07)}}
+  .sweep{animation:sw 8s linear infinite}
+  @keyframes sw{from{transform:translateX(-300px) skewX(-18deg)}to{transform:translateX(1500px) skewX(-18deg)}}
+  .flash{animation:fl .9s ease-out}
+  @keyframes fl{from{opacity:.45}to{opacity:0}}
+  @media (prefers-reduced-motion:reduce){.kb,.sweep,.pulse{animation:none!important}}
+</style>
+<g id="app"></g>
+<script><![CDATA[
+(function(){
+/* ================= CONFIGURACIÓN (edita aquí) ================= */
+const CONFIG={
+  whatsappNumber:'50433838386',  // número con código de país, solo dígitos (sin + ni espacios)
+  websiteUrl:'https://estancia-commercial-os.vercel.app/portafolio', // sitio web o landing page
+  messages:{
+    info:'Hola, quiero solicitar información sobre sus servicios inmobiliarios.',
+    offer:'Hola, quiero ofrecer una propiedad con Estancia Comercial.',
+    maint:'Hola, quiero solicitar mantenimiento para mi inmueble.',
+    improve:'Hola, quiero consultar sobre mejoras y renovación de mi propiedad.'
+  },
+  // Fotografías reales opcionales (URL o data URI) para la galería, en este orden:
+  // 0 casas, 1 apartamentos, 2 terrenos, 3 comerciales, 4 interiores, 5 fachadas, 6 propiedades listas.
+  photos:['','','','','','',''],
+  // Fotos reales de antes y después (opcional) para la sección de conservación:
+  beforeImage:'', afterImage:'',
+  // Propiedades reales (hasta 3). Vacío = recuadros demostrativos. Ejemplo:
+  // {name:'Casa Los Pinos', type:'Casa', location:'Ciudad, Zona', price:'$000,000', status:'Disponible', image:'https://...'}
+  // price y status son opcionales: solo se muestran si los escribes.
+  properties:[]
+};
+/* ============================================================== */
+const F='#162439',G='#E7A146',I='#F3EFE7',T='#303638';
+const root=document.documentElement,app=document.getElementById('app');
+const $=id=>document.getElementById(id);
+const clamp=(v,a=0,b=1)=>Math.min(b,Math.max(a,v));
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+const wrap=(t,n)=>{let l='',o=[];t.split(' ').forEach(x=>{if((l+' '+x).trim().length>n){o.push(l);l=x}else l=(l+' '+x).trim()});o.push(l);return o};
+const tsp=(ls,x,dy)=>ls.map((l,i)=>`<tspan x="${x}" dy="${i?dy:0}">${l}</tspan>`).join('');
+const wa=m=>'https://wa.me/'+CONFIG.whatsappNumber+'?text='+encodeURIComponent(m);
+const openUrl=u=>window.open(u,'_blank','noopener');
+
+const CATS=[
+ {n:'01',t:'VENTA Y RENTA DE PROPIEDADES',d:'Promoción, comercialización y acompañamiento para propietarios e interesados en comprar o rentar inmuebles.'},
+ {n:'02',t:'ADMINISTRACIÓN DE PROPIEDADES',d:'Apoyo en la gestión y seguimiento de propiedades, atención de necesidades operativas y coordinación de servicios.'},
+ {n:'03',t:'MANTENIMIENTO DE INMUEBLES',d:'Atención de necesidades de conservación, reparaciones y mantenimiento preventivo y correctivo de propiedades residenciales y comerciales.'},
+ {n:'04',t:'MEJORAS Y RENOVACIÓN',d:'Propuestas y coordinación de mejoras para renovar espacios, recuperar su atractivo, mejorar su presentación y aumentar su potencial comercial.'}
+];
+const MAP=[[0,1,2,3],[1,3,6],[5,4,6],[4,5]];
+const CHIPS=['Mantenimiento de viviendas','Reparación y conservación de espacios','Renovación de interiores','Mejoras de fachadas','Pintura y recuperación de superficies','Preparación de propiedades para venta o renta','Mejoras de presentación para mayor atractivo'];
+
+/* ---------- ilustración arquitectónica vectorial ---------- */
+const DAY=`<rect width="1200" height="560" fill="url(#sky)"/><rect y="500" width="1200" height="60" fill="url(#grass)"/>`;
+const tree=(x,s=1)=>`<rect x="${x-7}" y="${505-80*s}" width="14" height="${80*s}" fill="#3d3326"/><circle cx="${x}" cy="${505-100*s}" r="${48*s}" fill="#1f4a41"/><circle cx="${x-30*s}" cy="${505-75*s}" r="${34*s}" fill="#27584d"/><circle cx="${x+30*s}" cy="${505-78*s}" r="${36*s}" fill="#27584d"/>`;
+const TREES=tree(180,1.2)+tree(1020,1.05);
+const PATH=`<polygon points="560,500 640,500 710,560 490,560" fill="#e8dfcd"/>`;
+const house=o=>`<polygon points="270,252 600,120 930,252" fill="${o.roof}"/><rect x="300" y="248" width="600" height="252" fill="${o.wall}"/><rect x="296" y="244" width="608" height="10" fill="${o.trim}"/><rect x="540" y="340" width="120" height="160" rx="4" fill="${o.door}"/><circle cx="640" cy="425" r="5" fill="${o.trim}"/>${[350,730].map(x=>`<rect x="${x}" y="330" width="120" height="100" fill="${o.win}" stroke="${o.trim}" stroke-width="6"/><line x1="${x+60}" y1="330" x2="${x+60}" y2="430" stroke="${o.trim}" stroke-width="4"/>`).join('')}${o.x||''}`;
+const NEW={wall:I,roof:T,trim:'#fff',door:F,win:'#e4cf9f'};
+const OLD={wall:'#b7ab95',roof:'#6b6f70',trim:'#8d8777',door:'#5a4a3a',win:'#7c8a86',x:`<g fill="#4b4638" opacity=".28"><ellipse cx="380" cy="300" rx="45" ry="30"/><ellipse cx="820" cy="310" rx="55" ry="40"/><ellipse cx="600" cy="470" rx="140" ry="22"/></g><path d="M470 260 L482 300 L470 330 M690 270 L680 310 L694 345" stroke="#4a4538" stroke-width="3" fill="none"/>`};
+const S0=()=>DAY+TREES+house(NEW)+PATH;
+const S1=()=>{let w='';for(let r=0;r<6;r++)for(let c=0;c<4;c++)w+=`<rect x="${455+c*80}" y="${115+r*62}" width="50" height="38" fill="${(r*4+c)%5===1?G:F}" opacity=".85"/>`;
+ return DAY+`<rect x="250" y="280" width="180" height="220" fill="#d6cdb9"/><rect x="770" y="230" width="190" height="270" fill="#cfc6b0"/><rect x="430" y="90" width="340" height="410" fill="#e9e2d3"/>${w}<rect x="560" y="440" width="80" height="60" fill="${T}"/><rect x="560" y="436" width="80" height="5" fill="${G}"/>`};
+const S2=()=>{const P=[[420,400],[800,400],[980,540],[240,540]];let f='';for(let k=1;k<6;k++)f+=`<line x1="${420+k*63}" y1="400" x2="${240+k*123}" y2="540" stroke="#fff" opacity=".13" stroke-width="3"/>`;
+ return `<rect width="1200" height="560" fill="url(#sky)"/><circle cx="900" cy="150" r="90" fill="${G}" opacity=".3"/><path d="M0 300 Q300 220 600 290 T1200 270 V560 H0Z" fill="#6d9a86"/><path d="M0 360 Q350 300 700 350 T1200 340 V560 H0Z" fill="#4f8068"/><polygon points="420,400 800,400 980,540 240,540" fill="#5f9276" stroke="${G}" stroke-width="4" stroke-dasharray="16 10"/>${f}${P.map(p=>`<rect x="${p[0]-4}" y="${p[1]-28}" width="8" height="32" fill="${I}"/><rect x="${p[0]-4}" y="${p[1]-28}" width="8" height="9" fill="${G}"/>`).join('')}`};
+const S3=()=>{let a='',g='';for(let k=0;k<10;k++){const x=200+k*80;a+=`<polygon points="${x},300 ${x+80},300 ${x+84},338 ${x-4},338" fill="${k%2?I:G}"/>`}
+ for(let k=0;k<5;k++)g+=`<rect x="${215+k*160}" y="350" width="140" height="150" fill="${F}" opacity=".92" stroke="${I}" stroke-width="3"/><polygon points="${230+k*160},350 ${270+k*160},350 ${240+k*160},500 ${215+k*160},500" fill="#fff" opacity=".1"/>`;
+ return DAY+`<rect x="180" y="220" width="840" height="280" fill="#ddd5c4"/><rect x="180" y="220" width="840" height="70" fill="${T}"/><rect x="180" y="290" width="840" height="4" fill="${G}"/>${g}${a}<rect y="500" width="1200" height="60" fill="#8e9390" opacity=".55"/>`};
+const S4=()=>`<rect width="1200" height="560" fill="#ece5d6"/><rect y="400" width="1200" height="160" fill="#a98b63"/><g stroke="#8d7250" stroke-width="2"><line x1="0" y1="440" x2="1200" y2="440"/><line x1="0" y1="485" x2="1200" y2="485"/><line x1="0" y1="535" x2="1200" y2="535"/></g><rect x="760" y="80" width="320" height="270" fill="#bfd6cf" stroke="#fff" stroke-width="10"/><line x1="920" y1="80" x2="920" y2="350" stroke="#fff" stroke-width="8"/><line x1="760" y1="215" x2="1080" y2="215" stroke="#fff" stroke-width="8"/><polygon points="760,350 1080,350 900,560 560,560" fill="${G}" opacity=".16"/><rect x="280" y="110" width="220" height="120" fill="#d8cdb3" stroke="${G}" stroke-width="6"/><rect x="200" y="260" width="400" height="80" rx="14" fill="#20344f"/><rect x="200" y="320" width="400" height="100" rx="14" fill="${F}"/><line x1="680" y1="420" x2="680" y2="290" stroke="${T}" stroke-width="5"/><path d="M645 290 L715 290 L698 245 L662 245Z" fill="${G}"/><circle cx="1120" cy="400" r="40" fill="#2b5a4d"/><rect x="1105" y="420" width="30" height="50" fill="#8d7250"/>`;
+const S6=()=>`<rect width="1200" height="560" fill="url(#sky2)"/><rect y="500" width="1200" height="60" fill="url(#grass)"/>`+tree(170,1.2)+tree(1030,1.1)+house({...NEW,win:G,x:`<g filter="url(#glow)" fill="${G}" opacity=".5"><rect x="350" y="330" width="120" height="100"/><rect x="730" y="330" width="120" height="100"/></g>`})+PATH+[430,770,380,820].map(x=>`<rect x="${x-2}" y="500" width="4" height="30" fill="${T}"/><circle cx="${x}" cy="496" r="9" fill="${G}" filter="url(#glow)"/>`).join('');
+const EDGE=`<rect x="-3" y="100" width="6" height="460" fill="url(#gold)" filter="url(#glow)"/><circle cy="330" r="22" fill="${G}" stroke="#fff" stroke-width="3"/><path d="M-5 330 L-15 323 V337 Z M5 330 L15 323 V337 Z" fill="${F}"/>`;
+const SC=[
+ {t:'CASAS RESIDENCIALES',s:'Hogares pensados para vivir con tranquilidad.',base:S0},
+ {t:'APARTAMENTOS',s:'Espacios urbanos con visión de inversión.',base:S1},
+ {t:'TERRENOS Y SOLARES',s:'Oportunidades para construir y desarrollar.',base:S2},
+ {t:'PROPIEDADES COMERCIALES',s:'Inmuebles con potencial para tu negocio.',base:S3},
+ {t:'INTERIORES RENOVADOS',s:'Espacios ordenados que recuperan su atractivo.',base:S4},
+ {t:'FACHADAS MEJORADAS',s:'La conservación transforma la presentación.',base:()=>DAY+TREES+house(OLD),after:()=>house(NEW),cmp:1},
+ {t:'PROPIEDADES LISTAS',s:'Preparadas para habitar o comercializar.',base:S6}
+];
+const pills=`<g font-weight="800" font-size="28" letter-spacing="3" text-anchor="middle"><rect x="230" y="450" width="170" height="46" rx="8" fill="${T}" opacity=".85"/><text x="315" y="483" fill="#fff">ANTES</text><rect x="790" y="450" width="220" height="46" rx="8" fill="${G}"/><text x="900" y="483" fill="${F}">DESPUÉS</text></g>`;
+function sceneInner(i){const d=SC[i];let s=d.base();
+ if(d.after)s+=`<clipPath id="w${i}"><rect class="wr" x="0" width="0" height="560"/></clipPath><g clip-path="url(#w${i})">${d.after()}</g><g class="edge">${EDGE}</g>${pills}`;
+ const p=CONFIG.photos[i];if(p)s+=`<image href="${esc(p)}" x="0" y="0" width="1200" height="560" preserveAspectRatio="xMidYMid slice"/>`;
+ return s}
+function thumb(i){if(i===0)return S0();if(i===1)return S1();if(i===3)return S4();
+ return DAY+TREES+house(OLD)+`<clipPath id="tc2"><rect x="600" width="700" height="560"/></clipPath><g clip-path="url(#tc2)">${house(NEW)}</g>`}
+
+/* ---------- estado ---------- */
+let cat=null,seq=SC.map((_,i)=>i),pos=0,cur=0,elapsed=0,hover=false,last=0,mobile=null,sw=0,sh=0,W=1200,H=2000,drag=false,lastDrag=-1e5,bsX=600;
+function act(el,fn){el.addEventListener('click',fn);el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fn()}})}
+const btnTxt=(w,h,a,b,c1,c2,sz)=>`<text x="${w/2}" y="${h/2-2}" text-anchor="middle" font-size="${sz}" font-weight="800" letter-spacing="1" fill="${c1}">${a}</text>${b?`<text x="${w/2}" y="${h/2+24}" text-anchor="middle" font-size="16" fill="${c2}">${b}</text>`:''}`;
+
+function build(){
+ mobile=window.innerWidth<760;
+ W=mobile?640:1200;const M=mobile?24:40;sw=W-2*M;sh=mobile?400:480;
+ let b='',y=0;
+ /* encabezado */
+ b+=`<g transform="translate(${M},24)"><path d="M0 30 L28 6 L56 30 V58 H0Z" fill="${F}" stroke="${G}" stroke-width="3" stroke-linejoin="round"/><rect x="22" y="36" width="12" height="22" fill="${G}"/><path d="M10 30 L28 15 L46 30" fill="none" stroke="${I}" stroke-width="3" stroke-linecap="round"/></g>
+ <text class="serif" x="${M+72}" y="50" font-size="${mobile?27:34}" font-weight="700" letter-spacing="3" fill="${I}">ESTANCIA COMERCIAL</text>
+ <text x="${M+72}" y="80" font-size="${mobile?15:16}" font-weight="700" letter-spacing="4" fill="${G}">SERVICIOS INMOBILIARIOS</text>`;
+ if(mobile)b+=`<text class="serif" x="${M}" y="118" font-size="14" font-style="italic" fill="${I}" opacity=".85">Propiedades con valor. Servicios que las conservan.</text>`;
+ else b+=`<text class="serif" x="${W-M}" y="50" text-anchor="end" font-size="17" font-style="italic" fill="${I}" opacity=".9">Propiedades con valor.</text><text class="serif" x="${W-M}" y="78" text-anchor="end" font-size="17" font-style="italic" fill="${G}">Servicios que las conservan.</text>`;
+ y=mobile?140:112;
+ /* galería */
+ b+=`<g transform="translate(${M},${y})"><clipPath id="sc"><rect width="${sw}" height="${sh}" rx="18"/></clipPath><rect width="${sw}" height="${sh}" rx="18" fill="${F}"/><g clip-path="url(#sc)">`;
+ for(let i=0;i<SC.length;i++)b+=`<g class="scene" id="sc${i}"><g class="kb"><svg width="${sw}" height="${sh}" viewBox="0 0 1200 560" preserveAspectRatio="xMidYMid slice">${sceneInner(i)}</svg></g></g>`;
+ b+=`<rect y="${sh-200}" width="${sw}" height="200" fill="url(#fade)"/><rect class="sweep" width="300" height="${sh}" fill="url(#sweepG)"/><rect id="flash" width="${sw}" height="${sh}" fill="${G}" opacity="0"/>
+ <text id="cTag" x="26" y="${sh-100}" font-size="14" font-weight="800" letter-spacing="3" fill="${G}"></text>
+ <text id="cT" class="serif" x="26" y="${sh-62}" font-size="${mobile?27:36}" font-weight="700" letter-spacing="1" fill="${I}"></text>
+ <text id="cS" x="26" y="${sh-30}" font-size="${mobile?17:19}" fill="${I}" opacity=".9"></text>
+ <text id="cView" x="${sw-24}" y="38" text-anchor="end" font-size="14" font-weight="700" letter-spacing="2" fill="#fff" opacity=".85"></text><g id="dots"></g></g>
+ <g fill="none" stroke="${G}" stroke-width="3" stroke-linecap="round"><path d="M14 44V18Q14 14 18 14H44"/><path d="M${sw-14} ${sh-44}V${sh-18}Q${sw-14} ${sh-14} ${sw-18} ${sh-14}H${sw-44}"/></g>
+ <rect id="hov" width="${sw}" height="${sh}" rx="18" fill="none" stroke="${G}" stroke-opacity=".5" stroke-width="2" pointer-events="all"/></g>`;
+ y+=sh+58;
+ const sec=(t,s)=>{b+=`<rect x="${M}" y="${y-28}" width="8" height="36" fill="${G}"/><text class="serif" x="${M+22}" y="${y}" font-size="${mobile?22:30}" font-weight="700" letter-spacing="${mobile?.5:2}" fill="${I}">${t}</text><text x="${M+22}" y="${y+28}" font-size="${mobile?16:15}" fill="#fff" opacity=".7">${s}</text>`;y+=54};
+ /* servicios */
+ sec('EXPLORA NUESTROS SERVICIOS','Selecciona un servicio para cambiar la galería.');
+ CATS.forEach((c,i)=>{let x,yy,cw,ch,iw,ih;
+  if(!mobile){cw=(sw-60)/4;ch=340;x=M+i*(cw+20);yy=y;iw=cw-20;ih=140}else{cw=sw;ch=200;x=M;yy=y+i*216;iw=190;ih=180}
+  b+=`<g transform="translate(${x},${yy})"><g class="card" data-i="${i}" tabindex="0" role="button" aria-label="${c.t}"><rect class="bg" width="${cw}" height="${ch}" rx="16" fill="#20344f" stroke="#35506d" stroke-width="2"/>
+  <clipPath id="ci${i}"><rect x="10" y="10" width="${iw}" height="${ih}" rx="10"/></clipPath><g clip-path="url(#ci${i})"><svg x="10" y="10" width="${iw}" height="${ih}" viewBox="150 60 900 450" preserveAspectRatio="xMidYMid slice">${thumb(i)}</svg></g>
+  <g class="badge"><rect x="18" y="18" width="128" height="24" rx="12" fill="${G}"/><text x="82" y="35" text-anchor="middle" font-size="12" font-weight="800" letter-spacing="1" fill="${F}">EN GALERÍA</text></g>`;
+  if(!mobile){const tl=wrap(c.t,22),dl=wrap(c.d,34);
+   b+=`<text class="serif" x="16" y="190" font-size="30" font-weight="700" fill="${G}">${c.n}</text><rect x="64" y="178" width="40" height="3" fill="${G}"/><text y="216" font-size="14.5" font-weight="800" letter-spacing=".5" fill="#fff">${tsp(tl,16,19)}</text><text y="${216+tl.length*19+8}" font-size="13" fill="#d6d9d2">${tsp(dl,16,17)}</text>`}
+  else{const tl=wrap(c.t,26),dl=wrap(c.d,40);
+   b+=`<text class="serif" x="216" y="44" font-size="26" font-weight="700" fill="${G}">${c.n}</text><rect x="262" y="32" width="40" height="3" fill="${G}"/><text y="80" font-size="18" font-weight="800" fill="#fff">${tsp(tl,216,23)}</text><text y="${80+(tl.length-1)*23+26}" font-size="15" fill="#d6d9d2">${tsp(dl,216,19)}</text>`}
+  b+=`</g></g>`;if(i===3)y=yy+ch});
+ y+=76;
+ /* propiedades */
+ sec('PROPIEDADES Y OPORTUNIDADES','Recuadros demostrativos, listos para propiedades reales.');
+ for(let k=0;k<3;k++){const p=CONFIG.properties[k],cw=mobile?sw:(sw-40)/3,ch=360,x=mobile?M:M+k*(cw+20),yy=mobile?y+k*376:y;
+  const st=p?p.status:'DEMOSTRATIVO';
+  b+=`<g transform="translate(${x},${yy})"><rect width="${cw}" height="${ch}" rx="16" fill="#20344f" stroke="#35506d" stroke-width="2"/><clipPath id="pi${k}"><rect x="10" y="10" width="${cw-20}" height="170" rx="10"/></clipPath><g clip-path="url(#pi${k})">`;
+  if(p&&p.image)b+=`<image href="${esc(p.image)}" x="10" y="10" width="${cw-20}" height="170" preserveAspectRatio="xMidYMid slice"/>`;
+  else b+=`<rect x="10" y="10" width="${cw-20}" height="170" fill="#20344f"/><path d="M${cw/2-34} 112 L${cw/2} 82 L${cw/2+34} 112 V138 H${cw/2-34}Z" fill="none" stroke="${G}" stroke-width="3" stroke-linejoin="round"/><text x="${cw/2}" y="166" text-anchor="middle" font-size="12" font-weight="700" letter-spacing="2" fill="${G}">FOTOGRAFÍA PRINCIPAL</text>`;
+  b+=`</g>${p&&p.image?'':`<rect x="10" y="10" width="${cw-20}" height="170" rx="10" fill="none" stroke="${G}" stroke-dasharray="8 6" opacity=".6"/>`}`;
+  if(st){const w=esc(st).length*8.5+26;b+=`<rect x="20" y="20" width="${w}" height="24" rx="12" fill="${G}"/><text x="${20+w/2}" y="37" text-anchor="middle" font-size="12" font-weight="800" letter-spacing="1" fill="${F}">${esc(st)}</text>`}
+  b+=`<text class="serif" x="18" y="214" font-size="20" font-weight="700" fill="${I}" opacity="${p?1:.65}">${p?esc(p.name):'Nombre o identificación'}</text>
+  <text x="18" y="240" font-size="15" fill="#d6d9d2" opacity="${p?1:.65}">${p?esc([p.type,p.location].filter(Boolean).join(' · ')):'Tipo de inmueble · Ubicación'}</text>
+  <text x="18" y="272" font-size="${p&&p.price?22:14}" font-weight="${p&&p.price?800:400}" fill="${p&&p.price?G:'#fff'}" opacity="${p&&p.price?1:.55}">${p?(p.price?esc(p.price):''):'Precio y disponibilidad: solo si se configuran'}</text>
+  <g transform="translate(16,${ch-66})"><g class="btn" data-k="prop" data-i="${k}" tabindex="0" role="button" aria-label="Solicitar información"><rect width="${cw-32}" height="48" rx="10" fill="url(#gold)"/>${btnTxt(cw-32,48,'SOLICITAR INFORMACIÓN','',F,'',16).replace('y="'+(24-2)+'"','y="30"')}</g></g></g>`;
+  if(k===2)y=yy+ch}
+ y+=76;
+ /* conservamos y mejoramos */
+ sec('CONSERVAMOS Y MEJORAMOS TU PROPIEDAD','Un aliado para comercializar, conservar y mejorar tu inmueble.');
+ const bw=mobile?sw:640,bh=Math.round(bw*420/900);
+ const bi=CONFIG.beforeImage&&CONFIG.afterImage;
+ b+=`<g transform="translate(${M},${y})"><clipPath id="bc"><rect width="${bw}" height="${bh}" rx="16"/></clipPath><rect width="${bw}" height="${bh}" rx="16" fill="${F}"/><g clip-path="url(#bc)" id="bs"><svg width="${bw}" height="${bh}" viewBox="150 120 900 420">
+ ${bi?`<image href="${esc(CONFIG.beforeImage)}" x="150" y="120" width="900" height="420" preserveAspectRatio="xMidYMid slice"/>`:DAY+tree(200,1.1)+tree(1000,1)+house(OLD)}
+ <clipPath id="bw"><rect class="wr" x="0" width="0" height="560"/></clipPath><g clip-path="url(#bw)">${bi?`<image href="${esc(CONFIG.afterImage)}" x="150" y="120" width="900" height="420" preserveAspectRatio="xMidYMid slice"/>`:house(NEW)}</g><g class="edge">${EDGE}</g>
+ <g font-weight="800" font-size="26" letter-spacing="3"><rect x="166" y="136" width="130" height="40" rx="8" fill="${T}" opacity=".85"/><text x="231" y="164" text-anchor="middle" fill="#fff">ANTES</text><rect x="884" y="136" width="166" height="40" rx="8" fill="${G}"/><text x="967" y="164" text-anchor="middle" fill="${F}">DESPUÉS</text></g></svg>
+ <rect id="bsHit" width="${bw}" height="${bh}" fill="#000" opacity="0" style="touch-action:pan-y;cursor:ew-resize"/></g>
+ <rect width="${bw}" height="${bh}" rx="16" fill="none" stroke="${G}" stroke-opacity=".6" stroke-width="2" pointer-events="none"/></g>`;
+ const cx=mobile?M:M+bw+44,cyy=mobile?y+bh+40:y+14;
+ CHIPS.forEach((t,i)=>{const yy=cyy+i*(mobile?40:40);b+=`<path d="M${cx} ${yy-6} l6 7 l12 -15" fill="none" stroke="${G}" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/><text x="${cx+30}" y="${yy+2}" font-size="${mobile?17:16}" fill="${I}">${t}</text>`});
+ y=mobile?cyy+CHIPS.length*40+20:y+bh+30;
+ b+=`<text x="${M}" y="${y}" font-size="${mobile?14:13}" fill="#fff" opacity=".55">Desliza sobre la imagen para comparar el antes y el después.</text>`;
+ y+=70;
+ /* llamados a la acción */
+ b+=`<text class="serif" x="${W/2}" y="${y}" text-anchor="middle" font-size="${mobile?27:36}" font-weight="700" fill="${I}">PROPIEDADES CON VALOR.</text><text class="serif" x="${W/2}" y="${y+(mobile?36:46)}" text-anchor="middle" font-size="${mobile?27:36}" font-weight="700" fill="${G}">SERVICIOS QUE LAS CONSERVAN.</text><rect x="${W/2-60}" y="${y+(mobile?58:68)}" width="120" height="3" rx="1.5" fill="${G}"/>`;
+ y+=mobile?96:112;
+ const bw2=mobile?sw:(sw-24)/2,bh2=mobile?86:84;
+ [[M,y,'info'],[mobile?M:M+bw2+24,mobile?y+100:y,'web']].forEach(([x,yy,k],j)=>{
+  b+=`<g transform="translate(${x},${yy})"><g class="btn" data-k="${k}" tabindex="0" role="button">`;
+  if(!j)b+=`<rect width="${bw2}" height="${bh2}" rx="14" fill="url(#gold)"/><rect class="pulse" x="-5" y="-5" width="${bw2+10}" height="${bh2+10}" rx="18" fill="none" stroke="${G}" stroke-width="3"/>${btnTxt(bw2,bh2,'SOLICITAR INFORMACIÓN','Escríbenos por WhatsApp',F,F,mobile?24:23)}`;
+  else b+=`<rect width="${bw2}" height="${bh2}" rx="14" fill="#20344f" stroke="${I}" stroke-width="2"/>${btnTxt(bw2,bh2,'EXPLORAR PROPIEDADES Y SERVICIOS','Visita nuestro sitio web →',I,G,mobile?22:22)}`;
+  b+=`</g></g>`});
+ y+=mobile?200:bh2+22;
+ const pw=mobile?sw:(sw-40)/3;
+ [['OFRECER UNA PROPIEDAD','offer'],['SOLICITAR MANTENIMIENTO','maint'],['CONSULTAR SOBRE MEJORAS','improve']].forEach(([t,k],i)=>{
+  const x=mobile?M:M+i*(pw+20),yy=mobile?y+i*70:y;
+  b+=`<g transform="translate(${x},${yy})"><g class="btn" data-k="${k}" tabindex="0" role="button"><rect width="${pw}" height="56" rx="12" fill="none" stroke="${G}" stroke-width="2"/><text x="${pw/2}" y="35" text-anchor="middle" font-size="17" font-weight="800" letter-spacing="1" fill="${G}">${t}</text></g></g>`});
+ y+=mobile?210+44:56+50;
+ b+=`<text x="${W/2}" y="${y}" text-anchor="middle" font-size="${mobile?14:13}" fill="#fff" opacity=".55">Imágenes ilustrativas y demostrativas. No representan propiedades ni proyectos reales de inventario.</text>`;
+ H=y+36;
+ app.innerHTML=`<rect width="${W}" height="${H}" fill="url(#bg)"/><rect width="${W}" height="${H}" fill="url(#bgGlow)"/><rect width="${W}" height="${H}" fill="url(#grid)"/>`+b;
+ root.setAttribute('viewBox',`0 0 ${W} ${H}`);root.setAttribute('height',Math.round(window.innerWidth*H/W));
+ app.querySelectorAll('.card').forEach(el=>act(el,()=>{const i=+el.dataset.i;setCat(cat===i?null:i,true)}));
+ app.querySelectorAll('.btn').forEach(el=>act(el,()=>{const k=el.dataset.k;
+  if(k==='web')openUrl(CONFIG.websiteUrl);
+  else if(k==='prop'){const p=CONFIG.properties[+el.dataset.i];openUrl(wa(p?'Hola, me interesa recibir información sobre la propiedad: '+p.name+'.':CONFIG.messages.info))}
+  else openUrl(wa(CONFIG.messages[k]))}));
+ const hv=$('hov');hv.addEventListener('pointerenter',()=>hover=true);hv.addEventListener('pointerleave',()=>hover=false);
+ const hit=$('bsHit'),setX=e=>{const r=hit.getBoundingClientRect();bsX=150+clamp((e.clientX-r.left)/r.width)*900;lastDrag=performance.now()};
+ hit.addEventListener('pointerdown',e=>{drag=true;hit.setPointerCapture(e.pointerId);setX(e)});
+ hit.addEventListener('pointermove',e=>{if(drag)setX(e)});
+ ['pointerup','pointercancel'].forEach(n=>hit.addEventListener(n,()=>drag=false));
+ refresh(true);
+}
+
+function refresh(first){
+ app.querySelectorAll('.card').forEach(el=>el.classList.toggle('sel',cat===+el.dataset.i));
+ $('cView').textContent=cat===null?'VISTA: TODA LA GALERÍA':'VISTA: '+CATS[cat].t;
+ show(seq[pos],first)}
+function show(i,first){
+ const old=$('sc'+cur),nu=$('sc'+i);
+ if(old&&old!==nu){old.classList.remove('on');old.classList.add('out');setTimeout(()=>old.classList.remove('out'),1500)}
+ nu.classList.add('on');cur=i;elapsed=0;
+ const d=SC[i];$('cTag').textContent=`IMAGEN ${seq.indexOf(i)+1} / ${seq.length}`;$('cT').textContent=d.t;$('cS').textContent=d.s;
+ let g='';seq.forEach((s,k)=>{const x=sw-30-(seq.length-1-k)*26,yy=sh-34;
+  g+=`<g class="dot" data-s="${k}" tabindex="0" role="button" aria-label="Imagen ${k+1}"><circle cx="${x}" cy="${yy}" r="13" fill="#000" opacity="0"/><circle cx="${x}" cy="${yy}" r="${s===i?7:5}" fill="${s===i?G:'#fff'}" opacity="${s===i?1:.45}"/></g>`});
+ $('dots').innerHTML=g;
+ $('dots').querySelectorAll('.dot').forEach(el=>act(el,()=>{pos=+el.dataset.s;show(seq[pos])}));
+}
+function setCat(c,flash){
+ cat=c;seq=c===null?SC.map((_,i)=>i):MAP[c];pos=0;refresh();
+ if(flash){const f=$('flash');f.classList.remove('flash');void f.getBoundingClientRect();f.classList.add('flash')}
+}
+const drive=(el,X)=>{const w=el.querySelector('.wr');w.setAttribute('x',X.toFixed(1));w.setAttribute('width',(1300-X).toFixed(1));el.querySelector('.edge').setAttribute('transform',`translate(${X.toFixed(1)},0)`)};
+function tick(now){
+ const dt=Math.min(.1,(now-last)/1000||0);last=now;
+ if(!hover)elapsed+=dt;
+ const d=SC[cur];
+ if(d.after)drive($('sc'+cur),620+Math.sin(elapsed*1.2-1.3)*260);
+ const bs=$('bs');if(bs)drive(bs,(now-lastDrag<3500)?bsX:600+Math.sin(now/1000*.9)*300);
+ if(elapsed>(d.cmp?10:8.5)){pos=(pos+1)%seq.length;show(seq[pos])}
+ requestAnimationFrame(tick)}
+let rt;window.addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(()=>{
+ if((window.innerWidth<760)!==mobile)build();else root.setAttribute('height',Math.round(window.innerWidth*H/W))},150)});
+build();requestAnimationFrame(tick);
+})();
+]]></script>
+</svg>

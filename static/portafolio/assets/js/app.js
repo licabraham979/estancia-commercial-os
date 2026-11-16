@@ -316,11 +316,10 @@
     const numero = String(wa.numero || '').replace(/\D/g, '');
     $('#contacto-marca').textContent = c.marca || 'Estancia Comercial';
     $('#wa-mensaje').textContent = mensaje;
-    $('#btn-wa').href = `https://wa.me/${numero}?text=${encodeURIComponent(mensaje)}`;
-    if (!numero) {
-      console.warn('[Portafolio] Falta el número de WhatsApp en data/config.json (whatsapp.numero).');
-      $('#wa-nota').hidden = !c.modo_demo;
-    }
+    const boton = $('#btn-wa');
+    boton.href = numero ? `https://wa.me/${numero}?text=${encodeURIComponent(mensaje)}` : '#contacto';
+    boton.hidden = !numero;
+    $('#wa-nota').hidden = !!numero || !!c.modo_demo;
   }
 
   /* ======================================================================
