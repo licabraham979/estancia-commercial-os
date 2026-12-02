@@ -32,7 +32,7 @@ export async function GET({ request }) {
 			supabaseServer
 				.from('trading_eventos')
 				.select(
-					'id, event_id, category, market, tv_symbol, event_type, side, route, timing, event_price, reference_price, confirmation_price, atr_ratio, event_time_ms, chart_timeframe, received_at',
+					'id, event_id, category, market, tv_symbol, event_type, side, route, timing, event_price, reference_price, confirmation_price, atr_ratio, event_time_ms, chart_timeframe, received_at, raw_event',
 					{ count: 'exact' }
 				)
 				.eq('owner_id', ownerId)
@@ -55,6 +55,55 @@ export async function GET({ request }) {
 		if (confirmadasError) throw confirmadasError;
 		if (operacionesError) throw operacionesError;
 
+		// Recuperar snapshots históricos del mismo instante de cada evento.
+		const sourceKeys = [...new Set(
+			(eventos || []).map((evento) =>
+				`${evento.market}:${evento.event_time_ms}`
+			)
+		)];
+
+		/** @type {Record<string, any>} */
+		let snapshotsPorClave = {};
+
+		if (sourceKeys.length) {
+			const { data: snapshots, error: snapshotsError } = await supabaseServer
+				.from('trading_lotes')
+				.select('source_key, raw_payload')
+				.eq('owner_id', ownerId)
+				.eq('source', 'estancia_mt5')
+				.in('source_key', sourceKeys);
+
+			if (snapshotsError) throw snapshotsError;
+
+			snapshotsPorClave = Object.fromEntries(
+				(snapshots || []).map((snapshot) => [
+					snapshot.source_key,
+					snapshot.raw_payload
+				])
+			);
+		}
+
+		const eventosEnriquecidos = (eventos || []).map((evento) => {
+			const clave = `${evento.market}:${evento.event_time_ms}`;
+			const snapshot = snapshotsPorClave[clave];
+			const timeframes = snapshot?.timeframes || {};
+
+			/** @param {any} datos */
+			const timeframeValido = (datos) =>
+				datos?.complete === true &&
+				Number.isFinite(Number(datos.bar_time_ms)) &&
+				Number(datos.bar_time_ms) <= Number(evento.event_time_ms);
+
+			return {
+				...evento,
+				context: evento.raw_event?.context || null,
+				snapshot_context: {
+					H4: timeframeValido(timeframes.H4) ? timeframes.H4 : null,
+					D1: timeframeValido(timeframes.D1) ? timeframes.D1 : null
+				}
+			};
+		});
+
 		const resultadoAcumulado = (operaciones || [])
 			.filter((operacion) =>
 				operacion.status === 'CLOSED' &&
@@ -64,7 +113,7 @@ export async function GET({ request }) {
 
 		return json({
 			success: true,
-			eventos: eventos || [],
+			eventos: eventosEnriquecidos,
 			resumen: {
 				eventos_registrados: totalEventos || 0,
 				entradas_confirmadas: entradasConfirmadas || 0,

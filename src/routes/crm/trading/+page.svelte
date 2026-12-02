@@ -371,6 +371,98 @@
 		return 'Sin datos';
 	}
 
+
+	/** @param {{ side?: string }} operacion
+	 * @param {Record<string, any> | null | undefined} ctx
+	 */
+	/**
+	 * Clasifica el contexto histórico de un evento.
+	 * H4 y D1 determinan la dirección de fondo.
+	 * @param {Record<string, any>} evento
+	 */
+	function analizarEvento(evento) {
+		const lado = evento.side === 'BUY' ? 1 : evento.side === 'SELL' ? -1 : 0;
+		const contexto = evento.context || {};
+		const snapshot = evento.snapshot_context || {};
+		const h4 = snapshot.H4;
+		const d1 = snapshot.D1;
+		const tiempoEvento = Number(evento.event_time_ms);
+
+		/** @param {Record<string, any> | null | undefined} datos */
+		const marcoValido = (datos) =>
+			datos?.complete === true &&
+			Number.isFinite(Number(datos.bar_time_ms)) &&
+			Number(datos.bar_time_ms) <= tiempoEvento &&
+			[1, -1, 0].includes(Number(datos.trend_state));
+
+		if (!lado) {
+			return {
+				titulo: 'Contexto mixto / incompleto',
+				detalle: 'El evento no contiene una dirección BUY o SELL válida.',
+				clase: 'mixed'
+			};
+		}
+
+		if (!marcoValido(h4) || !marcoValido(d1)) {
+			return {
+				titulo: 'Contexto mixto / incompleto',
+				detalle: 'Falta H4 o D1 válido en el snapshot histórico de este evento.',
+				clase: 'mixed'
+			};
+		}
+
+		const fondoH4 = Number(h4.trend_state);
+		const fondoD1 = Number(d1.trend_state);
+
+		if (fondoH4 === 0 || fondoD1 === 0 || fondoH4 !== fondoD1) {
+			return {
+				titulo: 'Contexto mixto / incompleto',
+				detalle: `El fondo no está definido: H4 ${tendencia(fondoH4)} · D1 ${tendencia(fondoD1)}.`,
+				clase: 'mixed'
+			};
+		}
+
+		const direccion = fondoH4;
+		const m1 = Number(contexto.M1?.trend_state);
+		const m5 = Number(contexto.M5?.trend_state);
+		const m15 = Number(contexto.M15?.trend_state);
+		const m30 = Number(contexto.M30?.trend_state);
+
+		if (lado !== direccion) {
+			return {
+				titulo: 'Contratendencia',
+				detalle: `La oportunidad va contra el fondo H4 y D1, ambos ${tendencia(direccion).toLowerCase()}. Es una clasificación contextual, no un descarte.`,
+				clase: 'warning'
+			};
+		}
+
+		if (m15 === lado && m30 === lado) {
+			let detalle = 'M15 y M30 acompañan la dirección del fondo H4/D1.';
+			if (m1 !== lado || m5 !== lado) {
+				detalle += ' M1 o M5 todavía muestran movimiento contrario o sin alineación.';
+			}
+			return {
+				titulo: 'Seguimiento de tendencia',
+				detalle,
+				clase: 'favorable'
+			};
+		}
+
+		if (m1 === lado && m5 === lado && (m15 !== lado || m30 !== lado)) {
+			return {
+				titulo: 'Recuperación de tendencia',
+				detalle: 'M1 y M5 acompañan el fondo H4/D1, mientras M15 o M30 todavía no se alinean.',
+				clase: 'favorable'
+			};
+		}
+
+		return {
+			titulo: 'Contexto mixto / incompleto',
+			detalle: `El fondo H4/D1 es ${tendencia(direccion).toLowerCase()}, pero los marcos menores aún no forman una estructura suficiente para clasificar seguimiento o recuperación.`,
+			clase: 'mixed'
+		};
+	}
+
 	/** @param {string | number | null | undefined} valor */
 	function fecha(valor) {
 		if (!valor) return 'Sin recepción';
@@ -635,6 +727,16 @@
 									<div class="event-main">
 										<strong>{nombreEvento(evento.event_type)}</strong>
 										<span>{evento.market} · {evento.side || '—'} · {evento.route || '—'}</span>
+										{#if evento.event_type === 'ENTRY_SETUP_STARTED' || evento.event_type === 'ENTRY_SETUP_CONFIRMED'}
+											{@const lecturaEvento = analizarEvento(evento)}
+											<div class="context-reading event-context-reading">
+												<div class={`reading-group ${lecturaEvento.clase}`}>
+													<strong>{lecturaEvento.titulo}</strong>
+													<span>{lecturaEvento.detalle}</span>
+												</div>
+												<small class="reading-note">Lectura del contexto histórico al momento del evento. No confirma ni descarta la operación.</small>
+											</div>
+										{/if}
 									</div>
 									<div class="event-detail">
 										<strong>{formato(evento.event_price, 2)}</strong>
@@ -1471,6 +1573,72 @@
 	.exit-control { grid-template-columns: minmax(100px, 1fr) auto; align-items: center; }
 	.operation-closed { display: grid; gap: 5px; text-align: right; }
 	.operation-closed strong { color: #166534; font-size: 11px; }
+
+
+	.event-context-reading {
+		margin-top: 8px;
+		max-width: 100%;
+	}
+
+	.event-context-reading .reading-group {
+		gap: 4px;
+	}
+
+	.event-context-reading .reading-group strong {
+		font-size: 0.82rem;
+	}
+
+	.event-context-reading .reading-group span,
+	.event-context-reading .reading-note {
+		font-size: 0.75rem;
+		line-height: 1.4;
+	}
+
+	.context-reading {
+		display: grid;
+		gap: 6px;
+		margin-top: 5px;
+	}
+	.reading-group {
+		display: grid;
+		gap: 3px;
+		padding: 7px 9px;
+		border-left: 3px solid #94a3b8;
+		border-radius: 5px;
+		background: #f8fafc;
+	}
+	.reading-group strong {
+		font-size: 10px;
+	}
+	.reading-group span {
+		font-size: 10px;
+		color: #475569;
+	}
+	.reading-group.favorable {
+		border-left-color: #16a34a;
+		background: #f0fdf4;
+	}
+	.reading-group.favorable strong {
+		color: #166534;
+	}
+	.reading-group.warning {
+		border-left-color: #d97706;
+		background: #fffbeb;
+	}
+	.reading-group.warning strong {
+		color: #92400e;
+	}
+	.reading-group.mixed {
+		border-left-color: #64748b;
+		background: #f1f5f9;
+	}
+	.reading-group.mixed strong {
+		color: #334155;
+	}
+	.reading-note {
+		color: #64748b;
+		font-size: 9px;
+	}
 
 	.context-details {
 		margin-top: 7px;
