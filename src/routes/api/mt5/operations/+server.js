@@ -76,18 +76,20 @@ export async function GET({ request }) {
     }
 }
 
+
 export async function POST({ request }) {
     try {
         const auth = await autenticar(request);
         if (auth.error) return auth.error;
 
         const body = await request.json();
+        /** @type {Record<string, any>} */
         let operacion;
 
         if (body.evento_id) {
             const { data: evento, error: eventoError } = await supabaseServer
                 .from('trading_eventos')
-                .select('id, market, tv_symbol, event_type, side, route, timing, event_price, event_time_ms')
+                .select('id, market, tv_symbol, event_type, side, route, timing, event_price, event_time_ms, raw_event')
                 .eq('id', body.evento_id)
                 .eq('owner_id', auth.ownerId)
                 .maybeSingle();
@@ -105,11 +107,30 @@ export async function POST({ request }) {
                 return json({ error: 'El evento no tiene dirección o precio de entrada válido.' }, { status: 400 });
             }
 
-            const { data: existente, error: existenteError } = await supabaseServer
+            const { data: eventoExistente, error: eventoExistenteError } = await supabaseServer
                 .from('trading_operaciones')
                 .select('id')
                 .eq('owner_id', auth.ownerId)
                 .eq('evento_id', evento.id)
+                .maybeSingle();
+
+            if (eventoExistenteError) throw eventoExistenteError;
+            if (eventoExistente) {
+                return json({ error: 'Este evento ya fue tomado.' }, { status: 409 });
+            }
+
+            const setupId = String(evento.raw_event?.setup_id || '').trim();
+
+            if (!setupId) {
+                return json({ error: 'El evento no tiene un identificador de oportunidad válido.' }, { status: 400 });
+            }
+
+            const { data: existente, error: existenteError } = await supabaseServer
+                .from('trading_operaciones')
+                .select('id')
+                .eq('owner_id', auth.ownerId)
+                .eq('market', evento.market)
+                .eq('setup_id', setupId)
                 .maybeSingle();
 
             if (existenteError) throw existenteError;
@@ -124,6 +145,7 @@ export async function POST({ request }) {
             operacion = {
                 owner_id: auth.ownerId,
                 evento_id: evento.id,
+                setup_id: setupId,
                 market: evento.market,
                 tv_symbol: evento.tv_symbol,
                 side: evento.side,
@@ -156,10 +178,58 @@ export async function POST({ request }) {
             };
         }
 
+        // Capturar el último snapshot disponible del mercado al tomar la operación.
+        const capturedAt = new Date();
+        const market = operacion.market;
+
+        const { data: lote, error: loteError } = await supabaseServer
+            .from('trading_lotes')
+            .select('id, script_version, bar_time_ms, raw_payload, received_at')
+            .eq('owner_id', auth.ownerId)
+            .eq('source', 'estancia_mt5')
+            .filter('raw_payload->>market', 'eq', market)
+            .order('received_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+        if (loteError) throw loteError;
+
+        if (lote) {
+            const timeframes = lote.raw_payload?.timeframes || {};
+            const marcos = ['M1', 'M5', 'M15', 'M30', 'H4', 'D1'];
+            const faltantes = marcos.filter(
+                (tf) => timeframes[tf]?.complete !== true
+            );
+
+            const receivedAtMs = Date.parse(lote.received_at);
+
+            operacion.contexto_mercado = {
+                available: true,
+                captured_at: capturedAt.toISOString(),
+                source_lote_id: lote.id,
+                script_version: lote.script_version,
+                bar_time_ms: lote.bar_time_ms,
+                received_at: lote.received_at,
+                snapshot_age_ms: Number.isFinite(receivedAtMs)
+                    ? Math.max(0, capturedAt.getTime() - receivedAtMs)
+                    : null,
+                complete: faltantes.length === 0,
+                missing_timeframes: faltantes,
+                timeframes,
+                atr_m5: lote.raw_payload?.atr_m5 ?? null
+            };
+        } else {
+            operacion.contexto_mercado = {
+                available: false,
+                captured_at: capturedAt.toISOString(),
+                reason: 'No había un snapshot disponible para este mercado.'
+            };
+        }
+
         const { data, error } = await supabaseServer
             .from('trading_operaciones')
             .insert(operacion)
-            .select('id, evento_id, market, tv_symbol, side, status, entry_price, exit_price, opened_at, closed_at, notes, created_at')
+            .select('id, evento_id, setup_id, market, tv_symbol, side, status, entry_price, exit_price, opened_at, closed_at, notes, contexto_mercado, created_at')
             .single();
 
         if (error) {
@@ -175,7 +245,6 @@ export async function POST({ request }) {
         return json({ error: 'No se pudo registrar la operación.' }, { status: 500 });
     }
 }
-
 export async function DELETE({ request }) {
     try {
         const auth = await autenticar(request);

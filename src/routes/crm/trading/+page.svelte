@@ -17,6 +17,10 @@
 	let errorSnapshots = $state('');
 	/** @type {Array<any>} */
 	let eventos = $state([]);
+	/** @type {Array<any>} */
+	let evaluacionesTradingZone = $state([]);
+	let errorTradingZone = $state('');
+
 	let resumenEventos = $state({ eventos_registrados: 0, entradas_confirmadas: 0, operaciones_realizadas: 0, resultado_acumulado: 0 });
 	let cargandoEventos = $state(false);
 	let errorEventos = $state('');
@@ -80,7 +84,7 @@
 	});
 
 	async function actualizarTodo() {
-		await Promise.all([cargarSnapshots(), cargarEventos(), cargarOperaciones()]);
+		await Promise.all([cargarSnapshots(), cargarEventos(), cargarOperaciones(), cargarEvaluacionesTradingZone()]);
 	}
 
 	async function cargarSnapshots() {
@@ -134,6 +138,141 @@
 		} finally {
 			cargandoEventos = false;
 		}
+	}
+
+
+	async function cargarEvaluacionesTradingZone() {
+		errorTradingZone = '';
+		try {
+			const response = await fetch('/api/tradingzone/evaluaciones', {
+				headers: { Authorization: `Bearer ${await tokenActual()}` }
+			});
+			const resultado = await response.json();
+			if (!response.ok || !resultado.success) {
+				throw new Error(resultado.error || 'No se pudieron cargar las evaluaciones TradingZone.');
+			}
+			evaluacionesTradingZone = resultado.evaluaciones || [];
+		} catch (error) {
+			errorTradingZone = error instanceof Error ? error.message : 'Error de conexión TradingZone.';
+		}
+	}
+
+	/** @param {any} evento */
+
+	function evaluarTradingZone(evento) {
+		const evaluacion = evaluacionesTradingZone.find(
+			(item) => item.mercado === evento.market
+		);
+
+		if (!evaluacion) {
+			return {
+				titulo: 'ESPERAR',
+				clase: 'mixed',
+				detalle: errorTradingZone || 'No hay una evaluación TradingZone disponible para este mercado.',
+				evaluacion: null,
+				niveles: null
+			};
+		}
+
+		const ctx = evaluacion.contexto || {};
+		/** @param {'superior' | 'inferior'} lado */
+		const nivel = (lado) => ({
+			min: evaluacion[`zona_${lado}_min`],
+			max: evaluacion[`zona_${lado}_max`],
+			tipo: evaluacion[`zona_${lado}_tipo`],
+			estado: ctx[`${lado}_estado`] || 'SIN DATO',
+			funcion: ctx[`${lado}_funcion_actual`] || evaluacion[`zona_${lado}_tipo`],
+			distancia: evaluacion[`distancia_zona_${lado}_atr`]
+		});
+
+		const niveles = {
+			superior: nivel('superior'),
+			inferior: nivel('inferior'),
+			rotoSuperior: ctx.nivel_roto_superior || null,
+			rotoInferior: ctx.nivel_roto_inferior || null
+		};
+
+		const timestamp = Date.parse(evaluacion.evaluated_at);
+		const antiguedad = Date.now() - timestamp;
+		const ladoEvento = evento.side;
+		const ladoTZ = evaluacion.signal_side === 'LONG'
+			? 'BUY'
+			: evaluacion.signal_side === 'SHORT' ? 'SELL' : 'NEUTRAL';
+
+		if (!Number.isFinite(timestamp) || antiguedad < -60000 || antiguedad > 5 * 60 * 1000) {
+			return {
+				titulo: 'ESPERAR · DATOS DESACTUALIZADOS',
+				clase: 'warning',
+				detalle: 'La evaluación supera cinco minutos. Los niveles se muestran como referencia, no como confirmación.',
+				evaluacion,
+				niveles
+			};
+		}
+
+		if (ladoTZ !== 'NEUTRAL' && ladoTZ !== ladoEvento) {
+			return {
+				titulo: 'DESCARTAR',
+				clase: 'warning',
+				detalle: `TradingZone detecta ${ladoTZ}, en oposición a la oportunidad ${ladoEvento}.`,
+				evaluacion,
+				niveles
+			};
+		}
+
+		const setupConfirmado = ['RUPTURA', 'RECHAZO', 'RETESTEO'].includes(evaluacion.setup);
+		const rr = Number(evaluacion.risk_reward);
+		const nivelesValidos =
+			Number(evaluacion.entry_price) > 0 &&
+			Number(evaluacion.stop_loss) > 0 &&
+			Number(evaluacion.take_profit) > 0 &&
+			Number.isFinite(rr) && rr >= 1.5;
+
+		if (evaluacion.setup === 'ESPERA' || ladoTZ === 'NEUTRAL' || !setupConfirmado) {
+			return {
+				titulo: 'ESPERAR',
+				clase: 'mixed',
+				detalle: evaluacion.motivo || 'Todavía no existe ruptura, rechazo o retesteo confirmado.',
+				evaluacion,
+				niveles
+			};
+		}
+
+		const nivelOpuesto = ladoEvento === 'BUY'
+			? niveles.superior
+			: niveles.inferior;
+
+		if (nivelOpuesto.min != null &&
+			['FUERTE', 'PENDIENTE'].includes(nivelOpuesto.estado)) {
+			return {
+				titulo: 'ESPERAR',
+				clase: 'warning',
+				detalle: `${nivelOpuesto.funcion || 'Nivel opuesto'} ${nivelOpuesto.estado}: todavía puede frenar el movimiento.`,
+				evaluacion,
+				niveles
+			};
+		}
+
+		if (!nivelesValidos) {
+			return {
+				titulo: 'ESPERAR',
+				clase: 'warning',
+				detalle: 'Faltan niveles completos o una relación riesgo/beneficio mínima de 1.5.',
+				evaluacion,
+				niveles
+			};
+		}
+
+		const avisoNivel = nivelOpuesto.estado === 'DEBILITANDO'
+			? ` El nivel opuesto está DEBILITÁNDOSE (${nivelOpuesto.funcion}).`
+			: '';
+
+		return {
+			titulo: 'CONSIDERAR',
+			clase: 'favorable',
+			detalle: `Señal confirmada, dirección coincidente y riesgo/beneficio válido.${avisoNivel} Decisión final manual.`,
+			evaluacion,
+			niveles
+		};
 	}
 
 
@@ -380,6 +519,7 @@
 	 * H4 y D1 determinan la dirección de fondo.
 	 * @param {Record<string, any>} evento
 	 */
+
 	function analizarEvento(evento) {
 		const lado = evento.side === 'BUY' ? 1 : evento.side === 'SELL' ? -1 : 0;
 		const contexto = evento.context || {};
@@ -395,71 +535,77 @@
 			Number(datos.bar_time_ms) <= tiempoEvento &&
 			[1, -1, 0].includes(Number(datos.trend_state));
 
+		/** @param {string} detalle */
+		const incompleto = (detalle) => ({
+			titulo: 'Contexto incompleto',
+			clasificacion: 'Sin clasificar',
+			detalle,
+			clase: 'mixed'
+		});
+
 		if (!lado) {
-			return {
-				titulo: 'Contexto mixto / incompleto',
-				detalle: 'El evento no contiene una dirección BUY o SELL válida.',
-				clase: 'mixed'
-			};
+			return incompleto('El evento no contiene una dirección BUY o SELL válida.');
 		}
 
 		if (!marcoValido(h4) || !marcoValido(d1)) {
-			return {
-				titulo: 'Contexto mixto / incompleto',
-				detalle: 'Falta H4 o D1 válido en el snapshot histórico de este evento.',
-				clase: 'mixed'
-			};
+			return incompleto('Falta H4 o D1 válido en el snapshot histórico de este evento.');
 		}
 
-		const fondoH4 = Number(h4.trend_state);
-		const fondoD1 = Number(d1.trend_state);
+		const estados = {
+			H4: Number(h4.trend_state),
+			D1: Number(d1.trend_state),
+			M1: Number(contexto.M1?.trend_state),
+			M5: Number(contexto.M5?.trend_state),
+			M15: Number(contexto.M15?.trend_state),
+			M30: Number(contexto.M30?.trend_state)
+		};
 
-		if (fondoH4 === 0 || fondoD1 === 0 || fondoH4 !== fondoD1) {
-			return {
-				titulo: 'Contexto mixto / incompleto',
-				detalle: `El fondo no está definido: H4 ${tendencia(fondoH4)} · D1 ${tendencia(fondoD1)}.`,
-				clase: 'mixed'
-			};
+		const faltantes = Object.entries(estados)
+			.filter(([, valor]) => ![1, -1, 0].includes(valor))
+			.map(([tf]) => tf);
+
+		if (faltantes.length) {
+			return incompleto(`No hay lectura válida para: ${faltantes.join(', ')}.`);
 		}
 
-		const direccion = fondoH4;
-		const m1 = Number(contexto.M1?.trend_state);
-		const m5 = Number(contexto.M5?.trend_state);
-		const m15 = Number(contexto.M15?.trend_state);
-		const m30 = Number(contexto.M30?.trend_state);
+		/** @param {'H4' | 'D1' | 'M1' | 'M5' | 'M15' | 'M30'} tf */
+		const contradice = (tf) => estados[tf] !== 0 && estados[tf] === -lado;
+		const fondoDefinido = estados.H4 !== 0 && estados.D1 !== 0;
+		const fondoContrario = fondoDefinido &&
+			contradice('H4') && contradice('D1');
 
-		if (lado !== direccion) {
-			return {
-				titulo: 'Contratendencia',
-				detalle: `La oportunidad va contra el fondo H4 y D1, ambos ${tendencia(direccion).toLowerCase()}. Es una clasificación contextual, no un descarte.`,
-				clase: 'warning'
-			};
+		const cuidado = fondoContrario &&
+			contradice('M1') && contradice('M5');
+
+		const precaucion = contradice('M15') && contradice('M30');
+
+		let clasificacion;
+		let clase;
+		let detalle;
+
+		if (cuidado) {
+			clasificacion = 'CUIDADO';
+			clase = 'warning';
+			detalle = `H4, D1, M1 y M5 contradicen la operación ${evento.side}. La oposición alcanza el fondo estructural y los marcos menores.`;
+		} else if (precaucion) {
+			clasificacion = 'PRECAUCIÓN';
+			clase = 'warning';
+			detalle = `M15 y M30 contradicen simultáneamente la operación ${evento.side}. Conviene vigilar su evolución.`;
+		} else {
+			clasificacion = 'ACEPTABLE';
+			clase = 'favorable';
+			detalle = 'No se presenta una contradicción estructural generalizada ni oposición simultánea en M15 y M30.';
 		}
 
-		if (m15 === lado && m30 === lado) {
-			let detalle = 'M15 y M30 acompañan la dirección del fondo H4/D1.';
-			if (m1 !== lado || m5 !== lado) {
-				detalle += ' M1 o M5 todavía muestran movimiento contrario o sin alineación.';
-			}
-			return {
-				titulo: 'Seguimiento de tendencia',
-				detalle,
-				clase: 'favorable'
-			};
-		}
-
-		if (m1 === lado && m5 === lado && (m15 !== lado || m30 !== lado)) {
-			return {
-				titulo: 'Recuperación de tendencia',
-				detalle: 'M1 y M5 acompañan el fondo H4/D1, mientras M15 o M30 todavía no se alinean.',
-				clase: 'favorable'
-			};
-		}
+		const fondo = estados.H4 === 0 || estados.D1 === 0
+			? `Fondo: H4 ${tendencia(estados.H4)} · D1 ${tendencia(estados.D1)}.`
+			: `Fondo H4/D1: ${tendencia(estados.H4)} / ${tendencia(estados.D1)}.`;
 
 		return {
-			titulo: 'Contexto mixto / incompleto',
-			detalle: `El fondo H4/D1 es ${tendencia(direccion).toLowerCase()}, pero los marcos menores aún no forman una estructura suficiente para clasificar seguimiento o recuperación.`,
-			clase: 'mixed'
+			titulo: clasificacion,
+			clasificacion,
+			detalle: `${detalle} ${fondo}`,
+			clase
 		};
 	}
 
@@ -716,6 +862,7 @@
 					{:else if eventos.length > 0}
 						<div class="event-list">
 							{#each eventos as evento (evento.id)}
+								{@const lecturaTZ = evaluarTradingZone(evento)}
 								<div class="event-row">
 									<input
 										class="row-check"
@@ -734,9 +881,57 @@
 													<strong>{lecturaEvento.titulo}</strong>
 													<span>{lecturaEvento.detalle}</span>
 												</div>
-												<small class="reading-note">Lectura del contexto histórico al momento del evento. No confirma ni descarta la operación.</small>
+											<small class="reading-note">Evaluación contextual de la oportunidad antes de tomarla. No modifica la señal BUY/SELL ni decide automáticamente la entrada.</small>
 											</div>
 										{/if}
+										<div class="context-reading tradingzone-reading">
+											<div class={`reading-group ${lecturaTZ.clase}`}>
+												<strong>TradingZone · {lecturaTZ.titulo}</strong>
+												<span>{lecturaTZ.detalle}</span>
+												{#if lecturaTZ.evaluacion}
+													{@const tz = lecturaTZ.evaluacion}
+													{@const niveles = lecturaTZ.niveles}
+													<span>Setup: {tz.setup} · Dirección: {tz.signal_side}</span>
+													<span>Entrada: {formato(tz.entry_price, 2)} · SL: {formato(tz.stop_loss, 2)} · TP: {formato(tz.take_profit, 2)} · RR: {formato(tz.risk_reward, 2)}</span>
+													{#if niveles}
+														<div class="context-grid">
+															<section class="context-block">
+																<strong>RESISTENCIA SUPERIOR</strong>
+																<span>{niveles.superior.min != null ? `${formato(niveles.superior.min, 2)} – ${formato(niveles.superior.max, 2)}` : 'Sin nivel activo'}</span>
+																<span>{niveles.superior.estado} · {niveles.superior.funcion || 'Sin función'}</span>
+																<span>Distancia: {formato(niveles.superior.distancia, 2)} ATR</span>
+															</section>
+															<section class="context-block">
+																<strong>SOPORTE INFERIOR</strong>
+																<span>{niveles.inferior.min != null ? `${formato(niveles.inferior.min, 2)} – ${formato(niveles.inferior.max, 2)}` : 'Sin nivel activo'}</span>
+																<span>{niveles.inferior.estado} · {niveles.inferior.funcion || 'Sin función'}</span>
+																<span>Distancia: {formato(niveles.inferior.distancia, 2)} ATR</span>
+															</section>
+															<section class="context-block">
+																<strong>RESISTENCIA ROTA</strong>
+																{#if niveles.rotoSuperior}
+																	<span>{formato(niveles.rotoSuperior.zona_min, 2)} – {formato(niveles.rotoSuperior.zona_max, 2)}</span>
+																	<span>ROTA · Función confirmada: {niveles.rotoSuperior.funcion_confirmada || 'Sin confirmar'}</span>
+																{:else}
+																	<span>No hay resistencia rota cercana.</span>
+																{/if}
+															</section>
+															<section class="context-block">
+																<strong>SOPORTE ROTO</strong>
+																{#if niveles.rotoInferior}
+																	<span>{formato(niveles.rotoInferior.zona_min, 2)} – {formato(niveles.rotoInferior.zona_max, 2)}</span>
+																	<span>ROTA · Función confirmada: {niveles.rotoInferior.funcion_confirmada || 'Sin confirmar'}</span>
+																{:else}
+																	<span>No hay soporte roto cercano.</span>
+																{/if}
+															</section>
+														</div>
+													{/if}
+													{#if tz.motivo}<span>Motivo: {tz.motivo}</span>{/if}
+													<small class="reading-note">Evaluación independiente. No modifica la señal original ni ejecuta operaciones.</small>
+												{/if}
+											</div>
+										</div>
 									</div>
 									<div class="event-detail">
 										<strong>{formato(evento.event_price, 2)}</strong>
@@ -1590,6 +1785,23 @@
 
 	.event-context-reading .reading-group span,
 	.event-context-reading .reading-note {
+		font-size: 0.75rem;
+		line-height: 1.4;
+	}
+
+
+	.tradingzone-reading {
+		margin-top: 7px;
+		max-width: 100%;
+	}
+	.tradingzone-reading .reading-group {
+		gap: 4px;
+	}
+	.tradingzone-reading .reading-group strong {
+		font-size: 0.82rem;
+	}
+	.tradingzone-reading .reading-group span,
+	.tradingzone-reading .reading-note {
 		font-size: 0.75rem;
 		line-height: 1.4;
 	}

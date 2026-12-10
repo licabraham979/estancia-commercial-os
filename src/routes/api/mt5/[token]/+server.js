@@ -494,12 +494,40 @@ export async function POST({ request, params }) {
 			);
 		}
 
+		let tradingZone = null;
+
+		// TradingZone se actualiza únicamente con velas M1 completas
+		// y ATR M5 válido. No interviene en la recepción del snapshot.
+		if (
+			payload.timeframes?.M1?.complete === true &&
+			payload.atr_m5?.valid === true
+		) {
+			const { data, error } = await supabaseServer.rpc(
+				'actualizar_tradingzone_automatico',
+				{
+					p_owner_id: ownerId,
+					p_mercado: payload.market,
+					p_bar_time_ms: payload.bar_time_ms
+				}
+			);
+
+			if (error) {
+				console.error(
+					'MT5: error actualizando TradingZone:',
+					error
+				);
+			} else {
+				tradingZone = data;
+			}
+		}
+
 		return json({
 			success: true,
 			duplicate: false,
 			lote_id: lote.id,
 			market: payload.market,
-			bar_time_ms: payload.bar_time_ms
+			bar_time_ms: payload.bar_time_ms,
+			tradingzone: tradingZone
 		});
 
 	} catch (error) {
