@@ -251,23 +251,158 @@ export async function DELETE({ request }) {
         if (auth.error) return auth.error;
 
         const body = await request.json();
-        const ids = [...new Set(body.ids || [])].filter((id) => typeof id === 'string' && id);
+        const ids = [...new Set(body.ids || [])]
+            .filter((id) => typeof id === 'string' && id);
 
         if (!ids.length) {
             return json({ error: 'Selecciona al menos una operación.' }, { status: 400 });
         }
 
+        // Obtener las operaciones seleccionadas antes de eliminarlas.
+        const { data: seleccionadas, error: seleccionError } = await supabaseServer
+            .from('trading_operaciones')
+            .select('id, evento_id, setup_id, market')
+            .eq('owner_id', auth.ownerId)
+            .in('id', ids);
+
+        if (seleccionError) throw seleccionError;
+
+        if (!seleccionadas?.length) {
+            return json({ success: true, eliminadas: 0, oportunidades_canceladas: 0 });
+        }
+
+        // Consultar todas las operaciones restantes para no cancelar
+        // un escenario que todavía esté siendo utilizado por otra operación.
+        const { data: todas, error: todasError } = await supabaseServer
+            .from('trading_operaciones')
+            .select('id, evento_id, setup_id, market')
+            .eq('owner_id', auth.ownerId);
+
+        if (todasError) throw todasError;
+
+        const seleccionIds = new Set(seleccionadas.map((op) => op.id));
+        const restantes = (todas || []).filter((op) => !seleccionIds.has(op.id));
+        const operacionesAnalizadas = [...seleccionadas, ...restantes];
+
+        // Resolver setup_id desde la operación o desde su evento asociado.
+        const eventoIds = [...new Set(
+            operacionesAnalizadas.map((op) => op.evento_id).filter(Boolean)
+        )];
+
+        /** @type {Record<string, any>} */
+        const eventosPorId = {};
+
+        if (eventoIds.length) {
+            const { data: eventos, error: eventosError } = await supabaseServer
+                .from('trading_eventos')
+                .select('id, raw_event')
+                .eq('owner_id', auth.ownerId)
+                .in('id', eventoIds);
+
+            if (eventosError) throw eventosError;
+
+            for (const evento of eventos || []) {
+                eventosPorId[evento.id] = evento.raw_event;
+            }
+        }
+
+        /** @param {any} op */
+        const resolverClave = (op) => {
+            const setupId = String(
+                op.setup_id ||
+                eventosPorId[op.evento_id]?.setup_id ||
+                ''
+            ).trim();
+
+            if (!setupId || !op.market) return null;
+            return `${op.market}::${setupId}`;
+        };
+
+        /** @type {Set<string>} */
+        const clavesRestantes = new Set();
+
+        for (const op of restantes) {
+            const clave = resolverClave(op);
+            if (clave) clavesRestantes.add(clave);
+        }
+
+        // Solo cancelar escenarios sin ninguna operación restante vinculada.
+        /** @type {Set<string>} */
+        const clavesACancelar = new Set();
+
+        for (const op of seleccionadas) {
+            const clave = resolverClave(op);
+            if (clave && !clavesRestantes.has(clave)) {
+                clavesACancelar.add(clave);
+            }
+        }
+
+        let oportunidadesCanceladas = 0;
+
+        if (clavesACancelar.size) {
+            const pares = [...clavesACancelar].map((clave) => {
+                const separador = clave.indexOf('::');
+                return {
+                    market: clave.slice(0, separador),
+                    setup_id: clave.slice(separador + 2)
+                };
+            });
+
+            const setupIds = [...new Set(pares.map((par) => par.setup_id))];
+            const mercados = [...new Set(pares.map((par) => par.market))];
+
+            const { data: oportunidades, error: oportunidadesError } =
+                await supabaseServer
+                    .from('tradingzone_oportunidades')
+                    .select('id, market, setup_id, route')
+                    .eq('owner_id', auth.ownerId)
+                    .in('setup_id', setupIds)
+                    .in('market', mercados)
+                    .in('route', ['TRADITIONAL', 'EARLY']);
+
+            if (oportunidadesError) throw oportunidadesError;
+
+            const oportunidadIds = (oportunidades || [])
+                .filter((oportunidad) =>
+                    clavesACancelar.has(
+                        `${oportunidad.market}::${oportunidad.setup_id}`
+                    )
+                )
+                .map((oportunidad) => oportunidad.id);
+
+            if (oportunidadIds.length) {
+                const { data: actualizadas, error: actualizarError } =
+                    await supabaseServer
+                        .from('tradingzone_oportunidades')
+                        .update({ estado: 'CANCELLED' })
+                        .eq('owner_id', auth.ownerId)
+                        .in('id', oportunidadIds)
+                        .select('id');
+
+                if (actualizarError) throw actualizarError;
+                oportunidadesCanceladas = actualizadas?.length || 0;
+            }
+        }
+
+        // Eliminar únicamente las operaciones seleccionadas.
         const { data, error } = await supabaseServer
             .from('trading_operaciones')
             .delete()
             .eq('owner_id', auth.ownerId)
-            .in('id', ids)
+            .in('id', seleccionadas.map((op) => op.id))
             .select('id');
 
         if (error) throw error;
-        return json({ success: true, eliminadas: data?.length || 0 });
+
+        return json({
+            success: true,
+            eliminadas: data?.length || 0,
+            oportunidades_canceladas: oportunidadesCanceladas
+        });
     } catch (error) {
         console.error('[MT5 operations DELETE]', error);
-        return json({ error: 'No se pudieron eliminar las operaciones seleccionadas.' }, { status: 500 });
+        return json({
+            error: 'No se pudieron eliminar las operaciones seleccionadas.'
+        }, { status: 500 });
     }
 }

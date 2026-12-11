@@ -47,7 +47,7 @@ export async function GET({ request }) {
 
 			supabaseServer
 				.from('trading_operaciones')
-				.select('id, status, pnl_amount')
+				.select('id, status, pnl_amount, evento_id')
 				.eq('owner_id', ownerId)
 		]);
 
@@ -83,6 +83,12 @@ export async function GET({ request }) {
 			);
 		}
 
+		const eventosVinculados = new Set(
+			(operaciones || [])
+				.map((operacion) => operacion.evento_id)
+				.filter(Boolean)
+		);
+
 		const eventosEnriquecidos = (eventos || []).map((evento) => {
 			const clave = `${evento.market}:${evento.event_time_ms}`;
 			const snapshot = snapshotsPorClave[clave];
@@ -96,6 +102,7 @@ export async function GET({ request }) {
 
 			return {
 				...evento,
+				operacion_vinculada: eventosVinculados.has(evento.id),
 				context: evento.raw_event?.context || null,
 				snapshot_context: {
 					H4: timeframeValido(timeframes.H4) ? timeframes.H4 : null,
@@ -174,16 +181,45 @@ export async function DELETE({ request }) {
 			}, { status: 409 });
 		}
 
+		const { data: existentes, error: existentesError } = await supabaseServer
+			.from('trading_eventos')
+			.select('id')
+			.eq('owner_id', ownerId)
+			.in('id', ids);
+
+		if (existentesError) throw existentesError;
+
+		if (!existentes?.length) {
+			return json({
+				error: 'Los eventos seleccionados ya no existen o no pertenecen a este propietario.',
+				coincidentes: 0
+			}, { status: 409 });
+		}
+
 		const { data, error } = await supabaseServer
 			.from('trading_eventos')
 			.delete()
 			.eq('owner_id', ownerId)
-			.in('id', ids)
+			.in('id', existentes.map((evento) => evento.id))
 			.select('id');
 
 		if (error) throw error;
 
-		return json({ success: true, eliminados: data?.length || 0 });
+		const eliminados = data?.length || 0;
+
+		if (eliminados !== existentes.length) {
+			console.error('[MT5 events DELETE] Diferencia entre encontrados y eliminados:', {
+				coincidentes: existentes.length,
+				eliminados
+			});
+			return json({
+				error: `Se encontraron ${existentes.length} eventos, pero solo se eliminaron ${eliminados}.`,
+				coincidentes: existentes.length,
+				eliminados
+			}, { status: 409 });
+		}
+
+		return json({ success: true, eliminados });
 	} catch (error) {
 		console.error('[MT5 events DELETE]', error);
 		return json({ error: 'No se pudieron eliminar los eventos seleccionados.' }, { status: 500 });

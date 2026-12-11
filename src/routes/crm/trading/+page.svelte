@@ -20,10 +20,14 @@
 	/** @type {Array<any>} */
 	let evaluacionesTradingZone = $state([]);
 	let errorTradingZone = $state('');
+	/** @type {Array<any>} */
+	let oportunidadesAutonomas = $state([]);
+	let errorOportunidadesAutonomas = $state('');
 
 	let resumenEventos = $state({ eventos_registrados: 0, entradas_confirmadas: 0, operaciones_realizadas: 0, resultado_acumulado: 0 });
 	let cargandoEventos = $state(false);
 	let errorEventos = $state('');
+	let mensajeEventos = $state('');
 	/** @type {Array<any>} */
 	let operaciones = $state([]);
 	let cargandoOperaciones = $state(false);
@@ -39,6 +43,7 @@
 	let seleccionEventos = $state([]);
 	/** @type {string[]} */
 	let seleccionOperaciones = $state([]);
+	let mostrarAuditoriaTradingZone = $state(false);
 	let pestanaTrading = $state('registros');
 
 
@@ -88,7 +93,7 @@
 	});
 
 	async function actualizarTodo() {
-		await Promise.all([cargarSnapshots(), cargarEventos(), cargarOperaciones(), cargarEvaluacionesTradingZone()]);
+		await Promise.all([cargarSnapshots(), cargarEventos(), cargarOperaciones(), cargarEvaluacionesTradingZone(), cargarOportunidadesAutonomas()]);
 	}
 
 	async function cargarSnapshots() {
@@ -136,6 +141,8 @@
 				throw new Error(resultado.error || 'No se pudieron cargar los eventos MT5.');
 			}
 			eventos = resultado.eventos || [];
+			const idsDisponibles = new Set(eventos.filter((evento) => !evento.operacion_vinculada).map((evento) => evento.id));
+			seleccionEventos = seleccionEventos.filter((id) => idsDisponibles.has(id));
 			resumenEventos = resultado.resumen || resumenEventos;
 		} catch (error) {
 			errorEventos = error instanceof Error ? error.message : 'Error de conexión.';
@@ -158,6 +165,24 @@
 			evaluacionesTradingZone = resultado.evaluaciones || [];
 		} catch (error) {
 			errorTradingZone = error instanceof Error ? error.message : 'Error de conexión TradingZone.';
+		}
+	}
+
+	async function cargarOportunidadesAutonomas() {
+		errorOportunidadesAutonomas = '';
+		try {
+			const response = await fetch('/api/tradingzone/oportunidades', {
+				headers: { Authorization: `Bearer ${await tokenActual()}` }
+			});
+			const resultado = await response.json();
+			if (!response.ok || !resultado.success) {
+				throw new Error(resultado.error || 'No se pudieron cargar las oportunidades autónomas.');
+			}
+			oportunidadesAutonomas = resultado.oportunidades || [];
+		} catch (error) {
+			errorOportunidadesAutonomas = error instanceof Error
+				? error.message
+				: 'Error de conexión con las oportunidades autónomas.';
 		}
 	}
 
@@ -276,6 +301,37 @@
 			detalle: `Señal confirmada, dirección coincidente y riesgo/beneficio válido.${avisoNivel} Decisión final manual.`,
 			evaluacion,
 			niveles
+		};
+	}
+
+
+	/** @param {string} mercado */
+	function evaluarRumboAutonomo(mercado) {
+		const oportunidad = oportunidadesAutonomas.find(
+			(item) => item.market === mercado && item.estado === 'ACTIVE'
+		);
+
+		if (!oportunidad) return null;
+
+		const contexto = oportunidad.contexto || {};
+		const rumbo = contexto.direccion_probable ||
+			(oportunidad.side === 'BUY' ? 'ALCISTA' : 'BAJISTA');
+
+		return {
+			oportunidad,
+			rumbo,
+			etapa: contexto.etapa || 'SEGUIMIENTO_INICIAL',
+			puntaje: contexto.puntaje_contextual,
+			soporte: contexto.estado_soporte || 'SIN DATO',
+			resistencia: contexto.estado_resistencia || 'SIN DATO',
+			lectura: contexto.rumbo_niveles || oportunidad.detalle || 'Sin lectura estructural.',
+			h4: oportunidad.tendencia_h4 || 'SIN DATO',
+			m30: oportunidad.tendencia_m30 || 'SIN DATO',
+			clase: oportunidad.opinion === 'FAVORABLE'
+				? 'favorable'
+				: oportunidad.opinion === 'PRECAUCION'
+					? 'warning'
+					: 'mixed'
 		};
 	}
 
@@ -405,9 +461,21 @@
 		else seleccionOperaciones = siguiente;
 	}
 
+	function seleccionarEventosDisponibles() {
+		const ids = eventos
+			.filter((evento) => !evento.operacion_vinculada)
+			.map((evento) => evento.id);
+
+		if (!ids.length) return;
+
+		const todosSeleccionados = ids.every((id) => seleccionEventos.includes(id));
+		seleccionEventos = todosSeleccionados ? [] : ids;
+	}
+
 	async function borrarEventosSeleccionados() {
 		if (!seleccionEventos.length) return;
 		errorEventos = '';
+		mensajeEventos = '';
 		try {
 			const response = await fetch('/api/mt5/events', {
 				method: 'DELETE',
@@ -422,7 +490,11 @@
 				throw new Error(resultado.error || 'No se pudieron eliminar los eventos.');
 			}
 			seleccionEventos = [];
+			mensajeEventos = `Eventos eliminados: ${resultado.eliminados ?? 0}.`;
 			await cargarEventos();
+			setTimeout(() => {
+				mensajeEventos = '';
+			}, 3000);
 		} catch (error) {
 			errorEventos = error instanceof Error ? error.message : 'No se pudieron eliminar los eventos.';
 		}
@@ -875,6 +947,106 @@
 		{/if}
 	</section>
 
+	<section class="autonomous-section">
+		<div class="section-heading">
+			<div>
+				<h2>Oportunidades autónomas · TradingZone</h2>
+				<p>Detección y seguimiento independientes del motor tradicional.</p>
+			</div>
+			<div class="autonomous-controls">
+					<span class="autonomous-count">
+						{oportunidadesAutonomas.filter((o) => ['ACTIVE', 'CONFIRMED'].includes(o.estado)).length} activas
+					</span>
+					<button class="secondary-button" on:click={() => mostrarAuditoriaTradingZone = !mostrarAuditoriaTradingZone}>
+						{mostrarAuditoriaTradingZone ? 'Ocultar auditoría' : 'Mostrar auditoría'}
+					</button>
+				</div>
+		</div>
+
+		{#if errorOportunidadesAutonomas}
+			<div class="mt5-message">{errorOportunidadesAutonomas}</div>
+		{:else if oportunidadesAutonomas.length === 0}
+			<div class="autonomous-empty">
+				<strong>Esperando oportunidades autónomas</strong>
+				<p>TradingZone mostrará aquí sus detecciones BUY y SELL cuando encuentre condiciones.</p>
+			</div>
+		{:else}
+			<div class="autonomous-grid">
+				{#each oportunidadesAutonomas.filter((o) => mostrarAuditoriaTradingZone || ['ACTIVE', 'CONFIRMED'].includes(o.estado)) as oportunidad (oportunidad.id)}
+					{@const contextoTZ = oportunidad.contexto || {}}
+					<article class="autonomous-card">
+						<div class="autonomous-card-top">
+							<div>
+								<strong>{oportunidad.market}</strong>
+								<span class:autonomous-buy={oportunidad.side === 'BUY'} class:autonomous-sell={oportunidad.side === 'SELL'} class="autonomous-side">
+									{oportunidad.side || '—'}
+								</span>
+							</div>
+							<span class="autonomous-status">{oportunidad.estado || '—'}</span>
+						</div>
+
+						<div class="autonomous-opinion">
+							Opinión de TradingZone: <strong>{oportunidad.opinion || 'ESPERAR'}</strong>
+						</div>
+
+						<div class="autonomous-trends">
+							<div>
+								<span>Tendencia H4</span>
+								<strong>{oportunidad.tendencia_h4 || 'SIN DATO'}</strong>
+							</div>
+							<div>
+								<span>Tendencia M30</span>
+								<strong>{oportunidad.tendencia_m30 || 'SIN DATO'}</strong>
+							</div>
+						</div>
+
+						<div class="autonomous-structure">
+							<div class="autonomous-structure-heading">
+								<strong>Lectura autónoma del escenario</strong>
+								<span>{contextoTZ.direccion_probable || (oportunidad.side === 'BUY' ? 'ALCISTA' : 'BAJISTA')}</span>
+							</div>
+							<div class="autonomous-levels">
+								<div>
+									<span>Etapa</span>
+									<strong>{(contextoTZ.etapa || 'SEGUIMIENTO_INICIAL').replaceAll('_', ' ')}</strong>
+								</div>
+								<div>
+									<span>Puntaje contextual</span>
+									<strong>{contextoTZ.puntaje_contextual ?? '—'}</strong>
+								</div>
+								<div>
+									<span>Soporte</span>
+									<strong>{contextoTZ.estado_soporte || 'SIN DATO'}</strong>
+								</div>
+								<div>
+									<span>Resistencia</span>
+									<strong>{contextoTZ.estado_resistencia || 'SIN DATO'}</strong>
+								</div>
+							</div>
+							<p>{contextoTZ.rumbo_niveles || 'Esperando lectura estructural de los niveles.'}</p>
+						</div>
+
+						<div class="autonomous-prices">
+							<div><span>Entrada</span><strong>{formato(oportunidad.entry_price, 4)}</strong></div>
+							<div><span>Stop loss</span><strong>{formato(oportunidad.stop_loss, 4)}</strong></div>
+							<div><span>Take profit</span><strong>{formato(oportunidad.take_profit, 4)}</strong></div>
+							<div><span>Riesgo/beneficio</span><strong>{oportunidad.risk_reward == null ? '—' : `${formato(oportunidad.risk_reward, 2)}:1`}</strong></div>
+						</div>
+
+						{#if oportunidad.detalle}
+							<p class="autonomous-detail">{oportunidad.detalle}</p>
+						{/if}
+
+						<div class="autonomous-times">
+							<span>Inicio: {oportunidad.started_at ? new Date(oportunidad.started_at).toLocaleString() : '—'}</span>
+							<span>Evaluación: {oportunidad.last_evaluated_at ? new Date(oportunidad.last_evaluated_at).toLocaleString() : '—'}</span>
+						</div>
+					</article>
+				{/each}
+			</div>
+		{/if}
+	</section>
+
 	<section class="stats-section">
 		<div class="section-heading">
 			<div>
@@ -944,6 +1116,13 @@
 							<p>Últimas transiciones recibidas y guardadas desde MT5.</p>
 						</div>
 						<div class="panel-actions">
+							<button class="secondary-button" on:click={seleccionarEventosDisponibles}>
+								{#if eventos.filter((evento) => !evento.operacion_vinculada).length > 0 && eventos.filter((evento) => !evento.operacion_vinculada).every((evento) => seleccionEventos.includes(evento.id))}
+									Desmarcar todas
+								{:else}
+									Seleccionar todas
+								{/if}
+							</button>
 							{#if seleccionEventos.length > 0}
 								<button class="danger-button" on:click={borrarEventosSeleccionados}>
 									Eliminar ({seleccionEventos.length})
@@ -955,6 +1134,8 @@
 
 					{#if errorEventos}
 						<div class="mt5-message error">{errorEventos}</div>
+					{:else if mensajeEventos}
+						<div class="mt5-message success">{mensajeEventos}</div>
 					{:else if cargandoEventos && eventos.length === 0}
 						<div class="empty-state"><strong>Cargando historial MT5…</strong></div>
 					{:else if eventos.length > 0}
@@ -962,6 +1143,7 @@
 							{#each eventos as evento (evento.id)}
 								{@const lecturaTZ = evaluarTradingZone(evento)}
 								{@const estrategia = evaluarEstrategiaIntradia(evento)}
+								{@const rumboAutonomo = evaluarRumboAutonomo(evento.market)}
 								{@const continuidadEvento = snapshots.find((item) => item.market === evento.market)?.snapshot?.continuidad?.M1}
 								{@const precioEvento = Number(evento.event_price)}
 								{@const stopEvento = continuidadEvento?.atr14 > 0 && precioEvento > 0
@@ -972,6 +1154,7 @@
 										class="row-check"
 										type="checkbox"
 										checked={seleccionEventos.includes(evento.id)}
+										disabled={evento.operacion_vinculada}
 										on:change={() => alternarSeleccion(evento.id, 'evento')}
 										aria-label="Seleccionar evento"
 									/>
@@ -996,6 +1179,18 @@
 	</div>
 </div>
 <div class="context-reading tradingzone-reading">
+											<div class={`reading-group ${rumboAutonomo?.clase || 'mixed'}`}>
+												<strong>TradingZone autónomo · {rumboAutonomo?.rumbo || 'ESPERAR'}</strong>
+												{#if rumboAutonomo}
+													<span>Etapa: {rumboAutonomo.etapa.replaceAll('_', ' ')} · Puntaje: {rumboAutonomo.puntaje ?? '—'}</span>
+													<span>Tendencia H4: {rumboAutonomo.h4} · Tendencia M30: {rumboAutonomo.m30}</span>
+													<span>Soporte: {rumboAutonomo.soporte} · Resistencia: {rumboAutonomo.resistencia}</span>
+													<span>{rumboAutonomo.lectura}</span>
+													<span>Opinión autónoma: {rumboAutonomo.oportunidad.opinion || 'ESPERAR'} · Estado: {rumboAutonomo.oportunidad.estado}</span>
+												{:else}
+													<span>No hay un escenario autónomo activo para este mercado. TradingZone continúa observando.</span>
+												{/if}
+											</div>
 											<div class={`reading-group ${lecturaTZ.clase}`}>
 												<strong>TradingZone · {lecturaTZ.titulo}</strong>
 												<span>{lecturaTZ.detalle}</span>
@@ -2024,5 +2219,229 @@
 		.event-row { flex-wrap: wrap; }
 		.event-detail { margin-left: auto; }
 	}
+
+
+	.autonomous-section {
+		margin: 24px 0;
+		padding: 22px;
+		border: 1px solid var(--border-color, #303746);
+		border-radius: 16px;
+		background: var(--card-background, #151a23);
+	}
+
+	.autonomous-count,
+	.autonomous-status {
+		font-size: 0.78rem;
+		padding: 6px 10px;
+		border-radius: 999px;
+		background: rgba(148, 163, 184, 0.12);
+		color: var(--text-secondary, #aab4c3);
+	}
+
+	.autonomous-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+		gap: 14px;
+		margin-top: 18px;
+	}
+
+	.autonomous-card {
+		min-width: 0;
+		padding: 17px;
+		border: 1px solid var(--border-color, #303746);
+		border-radius: 12px;
+		background: rgba(255, 255, 255, 0.025);
+	}
+
+	.autonomous-card-top,
+	.autonomous-card-top > div {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+	}
+
+	.autonomous-side {
+		font-size: 0.75rem;
+		font-weight: 700;
+		padding: 5px 9px;
+		border-radius: 7px;
+	}
+
+	.autonomous-buy {
+		color: #34d399;
+		background: rgba(16, 185, 129, 0.12);
+	}
+
+	.autonomous-sell {
+		color: #fb7185;
+		background: rgba(244, 63, 94, 0.12);
+	}
+
+	.autonomous-opinion {
+		margin-top: 14px;
+		font-size: 0.85rem;
+		color: var(--text-secondary, #aab4c3);
+	}
+
+	.autonomous-structure {
+		margin-top: 14px;
+		padding: 12px;
+		border: 1px solid var(--border-color, #303746);
+		border-radius: 9px;
+		background: var(--card-secondary, rgba(100, 116, 139, 0.06));
+	}
+
+	.autonomous-structure-heading {
+		display: flex;
+		justify-content: space-between;
+		gap: 10px;
+		flex-wrap: wrap;
+		font-size: 0.82rem;
+	}
+
+	.autonomous-structure-heading span {
+		font-weight: 700;
+		color: var(--text-primary);
+	}
+
+	.autonomous-levels {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px;
+		margin-top: 12px;
+	}
+
+	.autonomous-levels div {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		min-width: 0;
+	}
+
+	.autonomous-levels span {
+		font-size: 0.7rem;
+		color: var(--text-secondary, #aab4c3);
+	}
+
+	.autonomous-levels strong {
+		font-size: 0.82rem;
+		overflow-wrap: anywhere;
+	}
+
+	.autonomous-structure p {
+		margin: 12px 0 0;
+		font-size: 0.78rem;
+		line-height: 1.5;
+		color: var(--text-secondary, #aab4c3);
+	}
+
+	.autonomous-prices {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 12px;
+		margin-top: 16px;
+	}
+
+	.autonomous-prices div {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		min-width: 0;
+	}
+
+	.autonomous-prices span,
+	.autonomous-times {
+		font-size: 0.72rem;
+		color: var(--text-secondary, #aab4c3);
+	}
+
+	.autonomous-prices strong {
+		font-size: 0.9rem;
+		overflow-wrap: anywhere;
+	}
+
+	.autonomous-detail {
+		margin: 14px 0 0;
+		font-size: 0.82rem;
+		line-height: 1.5;
+		color: var(--text-secondary, #aab4c3);
+	}
+
+	.autonomous-times {
+		display: flex;
+		flex-direction: column;
+		gap: 5px;
+		margin-top: 14px;
+		padding-top: 12px;
+		border-top: 1px solid var(--border-color, #303746);
+	}
+
+	.autonomous-empty {
+		margin-top: 16px;
+		padding: 22px;
+		border: 1px dashed var(--border-color, #465064);
+		border-radius: 12px;
+	}
+
+	.autonomous-empty p {
+		margin-bottom: 0;
+		color: var(--text-secondary, #aab4c3);
+		font-size: 0.85rem;
+	}
+
+
+	/* Mayor contraste en la lectura autónoma TradingZone */
+	.autonomous-structure,
+	.autonomous-structure *,
+	.autonomous-opinion,
+	.autonomous-opinion strong {
+		color: #ffffff !important;
+	}
+
+
+/* Contraste definitivo del contenido de las tarjetas TradingZone */
+:global(.autonomous-section .autonomous-card .autonomous-structure),
+:global(.autonomous-section .autonomous-card .autonomous-structure strong),
+:global(.autonomous-section .autonomous-card .autonomous-structure span),
+:global(.autonomous-section .autonomous-card .autonomous-structure p),
+:global(.autonomous-section .autonomous-card .autonomous-structure div) {
+    color: #f8fafc !important;
+}
+
+:global(.autonomous-section .autonomous-card .autonomous-prices span),
+:global(.autonomous-section .autonomous-card .autonomous-prices strong),
+:global(.autonomous-section .autonomous-card .autonomous-trends span),
+:global(.autonomous-section .autonomous-card .autonomous-trends strong),
+:global(.autonomous-section .autonomous-card .autonomous-detail),
+:global(.autonomous-section .autonomous-card .autonomous-times span) {
+    color: #f8fafc !important;
+}
+
+
+/* Contraste de la primera fila de tarjetas autónomas */
+.autonomous-section .autonomous-card-top strong {
+    color: #f8fafc !important;
+}
+
+.autonomous-section .autonomous-card-top .autonomous-buy {
+    color: #34d399 !important;
+}
+
+.autonomous-section .autonomous-card-top .autonomous-sell {
+    color: #fb7185 !important;
+}
+
+.autonomous-section .autonomous-card-top .autonomous-status {
+    color: #f8fafc !important;
+}
+
+
+/* Contraste del encabezado de la sección autónoma */
+.autonomous-section > .section-heading h2,
+.autonomous-section > .section-heading p,
+.autonomous-section > .section-heading .autonomous-count {
+    color: #f8fafc !important;
+}
 
 </style>
