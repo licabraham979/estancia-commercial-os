@@ -49,6 +49,10 @@
 		snapshotActual?.timeframes?.[temporalidadSeleccionada] ?? null
 	);
 
+	let continuidadTF = $derived(
+		snapshotActual?.continuidad?.[temporalidadSeleccionada] ?? null
+	);
+
 	let rendimiento = $derived(calcularRendimiento());
 
 	/** @returns {{ positivas: number, negativas: number, be: number, tasa: number | null }} */
@@ -609,6 +613,76 @@
 		};
 	}
 
+
+	/** @param {Record<string, any>} evento */
+	function evaluarEstrategiaIntradia(evento) {
+		const base = analizarEvento(evento);
+		const snapshot = snapshots.find(item => item.market === evento.market)?.snapshot;
+		const m1 = snapshot?.continuidad?.M1;
+		const m5 = snapshot?.continuidad?.M5;
+		const tf5 = snapshot?.timeframes?.M5;
+		const recibido = Date.parse(snapshot?.received_at || '');
+
+		if (!['BUY', 'SELL'].includes(evento.side) ||
+			!m1 || !m5 || !tf5?.complete ||
+			!Number.isFinite(recibido) ||
+			Date.now() - recibido > 5 * 60 * 1000 ||
+			!Number.isFinite(Number(tf5.ema?.['200'])) ||
+			!Number.isFinite(Number(tf5.close))) {
+			return {
+				titulo: 'DATOS INSUFICIENTES',
+				clase: 'mixed',
+				detalle: 'Falta continuidad M1/M5, EMA 200 o datos recientes para evaluar la estrategia intradía.'
+			};
+		}
+
+		const lado = evento.side;
+		/** @param {string} direccion */
+		const contrario = direccion =>
+			direccion !== 'NEUTRAL' &&
+			direccion !== (lado === 'BUY' ? 'ALCISTA' : 'BAJISTA');
+
+		const contraM1 = contrario(m1.direccion);
+		const contraM5 = contrario(m5.direccion);
+		const cruceContrario = [m1, m5].some(dato =>
+			dato.cruce === (lado === 'BUY' ? 'BAJISTA' : 'ALCISTA')
+		);
+
+		const precio = Number(tf5.close);
+		const ema200 = Number(tf5.ema['200']);
+		const contraEMA200 = lado === 'BUY'
+			? precio < ema200
+			: precio > ema200;
+
+		const tz = evaluarTradingZone(evento);
+		const tzDescarta = tz.titulo === 'DESCARTAR';
+		const tzEspera = tz.titulo.includes('ESPERAR');
+
+		let titulo = 'ACEPTABLE';
+		let clase = 'favorable';
+		let detalle = 'Continuidad M1/M5 alineada con la operación y precio del lado favorable de EMA 200.';
+
+		if (base.clasificacion === 'CUIDADO' || tzDescarta ||
+			(contraEMA200 && (contraM1 || contraM5)) ||
+			(contraM1 && contraM5)) {
+			titulo = 'CUIDADO';
+			clase = 'warning';
+			detalle = 'La estructura, la tendencia o la continuidad presentan oposición importante.';
+		} else if (base.clasificacion !== 'ACEPTABLE' ||
+			contraEMA200 || contraM1 || contraM5 ||
+			cruceContrario || tzEspera) {
+			titulo = 'PRECAUCIÓN';
+			clase = 'warning';
+			detalle = 'Hay alguna contradicción, cruce contrario o confirmación pendiente. Conviene esperar evolución.';
+		}
+
+		return {
+			titulo,
+			clase,
+			detalle: `${detalle} M1: ${m1.direccion} · M5: ${m5.direccion} · EMA 200: ${contraEMA200 ? 'En contra' : 'A favor'}.`
+		};
+	}
+
 	/** @param {string | number | null | undefined} valor */
 	function fecha(valor) {
 		if (!valor) return 'Sin recepción';
@@ -759,6 +833,30 @@
 					</article>
 				</div>
 
+				{#if continuidadTF}
+					<article class="mt5-card">
+						<h3>Continuidad intradía · EMA 9 / ATR 14</h3>
+						<div class="mt5-values">
+							<div><span>EMA 9</span><strong>{formato(continuidadTF.ema9, 2)}</strong></div>
+							<div><span>EMA 20</span><strong>{formato(continuidadTF.ema20, 2)}</strong></div>
+							<div><span>Cruce 9/20</span><strong>{continuidadTF.cruce}</strong></div>
+							<div><span>Dirección 9/20</span><strong>{continuidadTF.direccion}</strong></div>
+							<div><span>ATR 14</span><strong>{formato(continuidadTF.atr14, 4)}</strong></div>
+							<div><span>Velas analizadas</span><strong>{continuidadTF.velasDisponibles}</strong></div>
+							<div><span>Stop referencia BUY</span><strong>{formato(continuidadTF.stopReferenciaCompra, 2)}</strong></div>
+							<div><span>Stop referencia SELL</span><strong>{formato(continuidadTF.stopReferenciaVenta, 2)}</strong></div>
+						</div>
+						<p class="mt5-note">
+							{datosTF.close > datosTF.ema?.['200']
+								? 'Precio sobre EMA 200: contexto de tendencia alcista.'
+								: 'Precio bajo EMA 200: contexto de tendencia bajista.'}
+							El stop ATR es una referencia dinámica, no una orden automática.
+						</p>
+					</article>
+				{:else}
+					<div class="mt5-message">Histórico insuficiente para calcular continuidad en {temporalidadSeleccionada}; se requieren al menos 15 velas válidas.</div>
+				{/if}
+
 				<article class="mt5-card atr-card">
 					<div>
 						<h3>Volatilidad · ATR M5</h3>
@@ -863,6 +961,12 @@
 						<div class="event-list">
 							{#each eventos as evento (evento.id)}
 								{@const lecturaTZ = evaluarTradingZone(evento)}
+								{@const estrategia = evaluarEstrategiaIntradia(evento)}
+								{@const continuidadEvento = snapshots.find((item) => item.market === evento.market)?.snapshot?.continuidad?.M1}
+								{@const precioEvento = Number(evento.event_price)}
+								{@const stopEvento = continuidadEvento?.atr14 > 0 && precioEvento > 0
+									? precioEvento + (evento.side === 'BUY' ? -1 : 1) * continuidadEvento.atr14 * 1.6
+									: null}
 								<div class="event-row">
 									<input
 										class="row-check"
@@ -884,7 +988,14 @@
 											<small class="reading-note">Evaluación contextual de la oportunidad antes de tomarla. No modifica la señal BUY/SELL ni decide automáticamente la entrada.</small>
 											</div>
 										{/if}
-										<div class="context-reading tradingzone-reading">
+										<div class="context-reading intraday-reading">
+	<div class={`reading-group ${estrategia.clase}`}>
+		<strong>Estrategia intradía · {estrategia.titulo}</strong>
+		<span>{estrategia.detalle}</span>
+		<small class="reading-note">Evaluación auxiliar con tendencia, EMA 9/20, EMA 200 y TradingZone. No ejecuta operaciones ni modifica la señal original.</small>
+	</div>
+</div>
+<div class="context-reading tradingzone-reading">
 											<div class={`reading-group ${lecturaTZ.clase}`}>
 												<strong>TradingZone · {lecturaTZ.titulo}</strong>
 												<span>{lecturaTZ.detalle}</span>
@@ -936,6 +1047,12 @@
 									<div class="event-detail">
 										<strong>{formato(evento.event_price, 2)}</strong>
 										<small>{fecha(evento.event_time_ms)}</small>
+										{#if stopEvento != null}
+											<small>STOP ATR 1.6: <strong>{formato(stopEvento, 2)}</strong></small>
+											<small>Distancia: {formato(Math.abs(precioEvento - stopEvento), 2)}</small>
+										{:else}
+											<small>STOP ATR: sin datos</small>
+										{/if}
 									</div>
 									{#if evento.event_type === 'ENTRY_SETUP_STARTED' || evento.event_type === 'ENTRY_SETUP_CONFIRMED'}
 										{#if operaciones.some((op) => op.evento_id === evento.id)}
