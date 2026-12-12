@@ -495,9 +495,12 @@ export async function POST({ request, params }) {
 		}
 
 		let tradingZone = null;
+		let tradingZoneV2 = null;
+		/** @type {Record<string, unknown>} */
+		let tradingZoneV2MT = {};
 
-		// TradingZone se actualiza únicamente con velas M1 completas
-		// y ATR M5 válido. No interviene en la recepción del snapshot.
+		// Ambos procesamientos usan únicamente velas M1 completas
+		// con ATR M5 válido. V2 permanece independiente del motor tradicional.
 		if (
 			payload.timeframes?.M1?.complete === true &&
 			payload.atr_m5?.valid === true
@@ -519,6 +522,75 @@ export async function POST({ request, params }) {
 			} else {
 				tradingZone = data;
 			}
+
+			// Detector estructural V2: no modifica señales ni entradas.
+			try {
+				const { data: dataV2, error: errorV2 } =
+					await supabaseServer.rpc(
+						'procesar_tradingzone_estructura_v2',
+						{
+							p_owner_id: ownerId,
+							p_market: payload.market,
+							p_bar_time_ms: payload.bar_time_ms
+						}
+					);
+
+				if (errorV2) {
+					console.error(
+						'MT5: error procesando TradingZone V2:',
+						errorV2
+					);
+				} else {
+					tradingZoneV2 = dataV2;
+				}
+			} catch (errorV2) {
+				console.error(
+					'MT5: excepción procesando TradingZone V2:',
+					errorV2
+				);
+			}
+
+			// Estructuras independientes M15, M30 y H4.
+			for (const timeframe of ['M15', 'M30', 'H4']) {
+				const tf = payload.timeframes?.[timeframe];
+
+				if (
+					tf?.complete !== true ||
+					![tf.open, tf.high, tf.low, tf.close].every(
+						value => value !== null &&
+							value !== undefined &&
+							Number.isFinite(Number(value))
+					)
+				) {
+					continue;
+				}
+
+				try {
+					const { data, error } = await supabaseServer.rpc(
+						'procesar_tradingzone_estructura_v2_mt',
+						{
+							p_owner_id: ownerId,
+							p_market: payload.market,
+							p_timeframe: timeframe,
+							p_bar_time_ms: payload.bar_time_ms
+						}
+					);
+
+					if (error) {
+						console.error(
+							`MT5: error procesando TradingZone V2 ${timeframe}:`,
+							error
+						);
+					} else {
+						tradingZoneV2MT[timeframe] = data;
+					}
+				} catch (error) {
+					console.error(
+						`MT5: excepción procesando TradingZone V2 ${timeframe}:`,
+						error
+					);
+				}
+			}
 		}
 
 		return json({
@@ -527,7 +599,9 @@ export async function POST({ request, params }) {
 			lote_id: lote.id,
 			market: payload.market,
 			bar_time_ms: payload.bar_time_ms,
-			tradingzone: tradingZone
+			tradingzone: tradingZone,
+			tradingzone_v2: tradingZoneV2,
+			tradingzone_v2_multitimeframe: tradingZoneV2MT
 		});
 
 	} catch (error) {
