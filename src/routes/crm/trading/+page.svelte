@@ -251,7 +251,8 @@
 			tipo: evaluacion[`zona_${lado}_tipo`],
 			estado: ctx[`${lado}_estado`] || 'SIN DATO',
 			funcion: ctx[`${lado}_funcion_actual`] || evaluacion[`zona_${lado}_tipo`],
-			distancia: evaluacion[`distancia_zona_${lado}_atr`]
+			distancia: evaluacion[`distancia_zona_${lado}_atr`],
+			estructura: evaluacion.niveles_estructura?.[lado] || null
 		});
 
 		const niveles = {
@@ -1274,12 +1275,32 @@
 																<span>{niveles.superior.min != null ? `${formato(niveles.superior.min, 2)} – ${formato(niveles.superior.max, 2)}` : 'Sin nivel activo'}</span>
 																<span>{niveles.superior.estado} · {niveles.superior.funcion || 'Sin función'}</span>
 																<span>Distancia: {formato(niveles.superior.distancia, 2)} ATR</span>
+										{#if niveles.superior.estructura}
+											{@const e = niveles.superior.estructura}
+											<strong>Lectura: {e.lectura_estructura || 'SIN DATO'}</strong>
+											<span>Contactos: {e.contactos_recientes ?? 0} · Defensas fuertes: {e.defensas_fuertes ?? 0} · Débiles: {e.defensas_debiles ?? 0}</span>
+											<span>Barridas falsas: {e.barridas_falsas ?? 0} · Presiones de ruptura: {e.presiones_ruptura ?? 0}</span>
+											<span>Penetración: {formato(e.penetracion_atr, 2)} ATR · Reacción: {formato(e.reaccion_atr, 2)} ATR</span>
+											<span>Ancho de zona: {formato(e.ancho_atr, 2)} ATR</span>
+										{:else}
+											<span>Métricas estructurales pendientes.</span>
+										{/if}
 															</section>
 															<section class="context-block">
 																<strong>SOPORTE INFERIOR</strong>
 																<span>{niveles.inferior.min != null ? `${formato(niveles.inferior.min, 2)} – ${formato(niveles.inferior.max, 2)}` : 'Sin nivel activo'}</span>
 																<span>{niveles.inferior.estado} · {niveles.inferior.funcion || 'Sin función'}</span>
 																<span>Distancia: {formato(niveles.inferior.distancia, 2)} ATR</span>
+										{#if niveles.inferior.estructura}
+											{@const e = niveles.inferior.estructura}
+											<strong>Lectura: {e.lectura_estructura || 'SIN DATO'}</strong>
+											<span>Contactos: {e.contactos_recientes ?? 0} · Defensas fuertes: {e.defensas_fuertes ?? 0} · Débiles: {e.defensas_debiles ?? 0}</span>
+											<span>Barridas falsas: {e.barridas_falsas ?? 0} · Presiones de ruptura: {e.presiones_ruptura ?? 0}</span>
+											<span>Penetración: {formato(e.penetracion_atr, 2)} ATR · Reacción: {formato(e.reaccion_atr, 2)} ATR</span>
+											<span>Ancho de zona: {formato(e.ancho_atr, 2)} ATR</span>
+										{:else}
+											<span>Métricas estructurales pendientes.</span>
+										{/if}
 															</section>
 															<section class="context-block">
 																<strong>RESISTENCIA ROTA</strong>
