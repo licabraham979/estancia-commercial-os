@@ -44,6 +44,26 @@
 	/** @type {string[]} */
 	let seleccionOperaciones = $state([]);
 	let mostrarAuditoriaTradingZone = $state(false);
+	/** @type {string[]} */
+	let oportunidadesOcultas = $state([]);
+	let mostrarOcultasTradingZone = $state(false);
+	/** @type {string[]} */
+	let seleccionOportunidadesTradingZone = $state([]);
+
+	/** @param {string} id @param {boolean} seleccionada */
+	function seleccionarOportunidadTradingZone(id, seleccionada) {
+		seleccionOportunidadesTradingZone = seleccionada
+			? [...new Set([...seleccionOportunidadesTradingZone, id])]
+			: seleccionOportunidadesTradingZone.filter((item) => item !== id);
+	}
+
+	function ocultarSeleccionadasTradingZone() {
+		for (const id of seleccionOportunidadesTradingZone) {
+			ocultarOportunidadTradingZone(id);
+		}
+		seleccionOportunidadesTradingZone = [];
+	}
+
 	let pestanaTrading = $state('registros');
 
 
@@ -87,10 +107,30 @@
 	}
 
 	onMount(() => {
+		try {
+			const guardadas = JSON.parse(localStorage.getItem('tradingzone_oportunidades_ocultas') || '[]');
+			oportunidadesOcultas = Array.isArray(guardadas) ? guardadas : [];
+		} catch {
+			oportunidadesOcultas = [];
+		}
 		actualizarTodo();
 		const intervalo = setInterval(actualizarTodo, 15000);
 		return () => clearInterval(intervalo);
 	});
+
+	/** @param {string} id */
+	function ocultarOportunidadTradingZone(id) {
+		if (!oportunidadesOcultas.includes(id)) {
+			oportunidadesOcultas = [...oportunidadesOcultas, id];
+			localStorage.setItem('tradingzone_oportunidades_ocultas', JSON.stringify(oportunidadesOcultas));
+		}
+	}
+
+	/** @param {string} id */
+	function restaurarOportunidadTradingZone(id) {
+		oportunidadesOcultas = oportunidadesOcultas.filter((item) => item !== id);
+		localStorage.setItem('tradingzone_oportunidades_ocultas', JSON.stringify(oportunidadesOcultas));
+	}
 
 	async function actualizarTodo() {
 		await Promise.all([cargarSnapshots(), cargarEventos(), cargarOperaciones(), cargarEvaluacionesTradingZone(), cargarOportunidadesAutonomas()]);
@@ -960,6 +1000,19 @@
 					<button class="secondary-button" on:click={() => mostrarAuditoriaTradingZone = !mostrarAuditoriaTradingZone}>
 						{mostrarAuditoriaTradingZone ? 'Ocultar auditoría' : 'Mostrar auditoría'}
 					</button>
+					<button class="secondary-button" on:click={() => {
+						mostrarOcultasTradingZone = !mostrarOcultasTradingZone;
+						seleccionOportunidadesTradingZone = [];
+					}}>
+						{mostrarOcultasTradingZone ? 'Volver a oportunidades' : `Mostrar ocultas (${oportunidadesOcultas.length})`}
+					</button>
+					{#if !mostrarOcultasTradingZone}
+						<button class="secondary-button"
+							disabled={seleccionOportunidadesTradingZone.length === 0}
+							on:click={ocultarSeleccionadasTradingZone}>
+							Ocultar seleccionadas ({seleccionOportunidadesTradingZone.length})
+						</button>
+					{/if}
 				</div>
 		</div>
 
@@ -972,10 +1025,20 @@
 			</div>
 		{:else}
 			<div class="autonomous-grid">
-				{#each oportunidadesAutonomas.filter((o) => mostrarAuditoriaTradingZone || ['ACTIVE', 'CONFIRMED'].includes(o.estado)) as oportunidad (oportunidad.id)}
+				{#each oportunidadesAutonomas.filter((o) => (mostrarAuditoriaTradingZone || ['ACTIVE', 'CONFIRMED'].includes(o.estado)) && (mostrarOcultasTradingZone ? oportunidadesOcultas.includes(o.id) : !oportunidadesOcultas.includes(o.id))) as oportunidad (oportunidad.id)}
 					{@const contextoTZ = oportunidad.contexto || {}}
 					<article class="autonomous-card">
 						<div class="autonomous-card-top">
+							{#if !mostrarOcultasTradingZone}
+								<label class="autonomous-select">
+									<input
+										type="checkbox"
+										checked={seleccionOportunidadesTradingZone.includes(oportunidad.id)}
+										on:change={(event) => seleccionarOportunidadTradingZone(oportunidad.id, event.currentTarget.checked)}
+									/>
+									<span>Seleccionar</span>
+								</label>
+							{/if}
 							<div>
 								<strong>{oportunidad.market}</strong>
 								<span class:autonomous-buy={oportunidad.side === 'BUY'} class:autonomous-sell={oportunidad.side === 'SELL'} class="autonomous-side">
@@ -1041,6 +1104,11 @@
 							<span>Inicio: {oportunidad.started_at ? new Date(oportunidad.started_at).toLocaleString() : '—'}</span>
 							<span>Evaluación: {oportunidad.last_evaluated_at ? new Date(oportunidad.last_evaluated_at).toLocaleString() : '—'}</span>
 						</div>
+						{#if mostrarOcultasTradingZone}
+							<div class="autonomous-card-actions">
+								<button class="secondary-button" on:click={() => restaurarOportunidadTradingZone(oportunidad.id)}>Restaurar</button>
+							</div>
+						{/if}
 					</article>
 				{/each}
 			</div>
