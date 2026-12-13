@@ -75,6 +75,30 @@ export async function GET({ request }) {
 
         if (error) throw error;
 
+        const setupIds = [...new Set((data || []).map(o => o.setup_id).filter(Boolean))];
+
+        /** @type {any[]} */
+        let seguimientos = [];
+
+        if (setupIds.length) {
+            const { data: historial, error: errorHistorial } = await supabaseServer
+                .from('tradingzone_oportunidad_seguimiento')
+                .select('setup_id, market, side, bar_time_ms, precio_referencia, precio_observado, movimiento_favorable, movimiento_adverso, created_at')
+                .eq('owner_id', auth.ownerId)
+                .in('setup_id', setupIds)
+                .order('bar_time_ms', { ascending: true });
+
+            if (errorHistorial) throw errorHistorial;
+            seguimientos = historial || [];
+        }
+
+        /** @type {Record<string, any[]>} */
+        const historialPorSetup = {};
+
+        for (const registro of seguimientos) {
+            (historialPorSetup[registro.setup_id] ||= []).push(registro);
+        }
+
         const { data: lotes, error: errorLotes } = await supabaseServer
             .from('trading_lotes')
             .select('raw_payload, bar_time_ms')
@@ -112,6 +136,7 @@ export async function GET({ request }) {
             success: true,
             oportunidades: (data || []).map((oportunidad) => ({
                 ...oportunidad,
+                seguimiento: historialPorSetup[oportunidad.setup_id] || [],
                 ...(tendencias[oportunidad.market] || {
                     tendencia_h4: 'SIN DATO',
                     tendencia_m30: 'SIN DATO',
