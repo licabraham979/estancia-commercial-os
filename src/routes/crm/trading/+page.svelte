@@ -255,12 +255,148 @@
 			estructura: evaluacion.niveles_estructura?.[lado] || null
 		});
 
+		/** @type {any} */
 		const niveles = {
 			superior: nivel('superior'),
 			inferior: nivel('inferior'),
 			rotoSuperior: ctx.nivel_roto_superior || null,
 			rotoInferior: ctx.nivel_roto_inferior || null
 		};
+
+		// Lectura estructural V2: independiente del motor tradicional.
+		const precioReferencia = Number(evento.event_price);
+		/** @type {any[]} */
+		const estructurasV2 = evaluacion.estructuras_v2 || [];
+
+		/** @param {string} role */
+		const prepararEstructuraV2 = (role) => {
+			if (!Number.isFinite(precioReferencia)) return null;
+
+			return estructurasV2
+				.filter((e) => e.level_role === role && e.structure_state === 'ACTIVE')
+				.map((e) => {
+					const low = Number(e.zone_low);
+					const high = Number(e.zone_high);
+					const atr = Number(e.atr_reference);
+
+					if (!Number.isFinite(low) || !Number.isFinite(high) || high < low) return null;
+					if (role === 'RESISTANCE' && high < precioReferencia) return null;
+					if (role === 'SUPPORT' && low > precioReferencia) return null;
+
+					const distancia = precioReferencia < low
+						? low - precioReferencia
+						: precioReferencia > high ? precioReferencia - high : 0;
+
+					const distanciaAtr = atr > 0 ? distancia / atr : null;
+					const pivotes = Number(e.pivot_count) || 0;
+					const defensas = Number(e.defense_count) || 0;
+					const rechazos = Number(e.rejection_count) || 0;
+					const reacciones = defensas + rechazos;
+					const ratioAtr = Number(e.atr_ratio) || 0;
+
+					const jerarquia = pivotes >= 4 && reacciones >= 2
+						? 'MAIN'
+						: pivotes >= 2 && reacciones >= 1
+							? 'INTERMEDIATE'
+							: 'IMMEDIATE';
+
+					const ladoRuptura = role === 'RESISTANCE' ? 'BUY' : 'SELL';
+					const presionRuptura = e.pressure_side === ladoRuptura;
+					const presionDefensa = e.pressure_side === (ladoRuptura === 'BUY' ? 'SELL' : 'BUY');
+
+					const proximidad = distanciaAtr == null ? 'SIN ATR'
+						: distanciaAtr <= 0.25 ? 'MUY CERCA'
+						: distanciaAtr <= 0.60 ? 'CERCA' : 'DISTANTE';
+
+					const lecturaPresion = presionRuptura
+						? 'PRESIÓN COMPATIBLE CON RUPTURA'
+						: presionDefensa ? 'DEFENSA PREDOMINANTE' : 'PRESIÓN NEUTRAL';
+
+					const capacidadRuptura = presionRuptura && ratioAtr >= 1.2
+						? 'Presión y expansión de volatilidad. Falta confirmar aceptación fuera de la zona.'
+						: presionRuptura
+							? 'Hay presión hacia la ruptura, pero todavía no destaca la expansión de volatilidad.'
+							: presionDefensa
+								? 'La defensa predomina. Existe riesgo de rechazo.'
+								: 'Sin predominio estructural claro. Esperar evolución.';
+
+					return {
+						...e,
+						jerarquia_calculada: jerarquia,
+						reacciones,
+						distancia_atr: distanciaAtr,
+						proximidad,
+						lectura_presion: lecturaPresion,
+						lectura_atr: ratioAtr >= 1.5 ? 'EXPANSIÓN ALTA'
+							: ratioAtr >= 1.2 ? 'EXPANSIÓN' : 'NORMAL O BAJA',
+						capacidad_ruptura: capacidadRuptura
+					};
+				})
+				.filter(Boolean)
+				.sort((a, b) => (a.distancia_atr ?? Infinity) - (b.distancia_atr ?? Infinity))[0] || null;
+		};
+
+		niveles.v2 = {
+			resistencia: prepararEstructuraV2('RESISTANCE'),
+			soporte: prepararEstructuraV2('SUPPORT')
+		};
+
+		// Detectar solapamiento entre soporte y resistencia V2.
+		const resistenciaV2 = niveles.v2.resistencia;
+		const soporteV2 = niveles.v2.soporte;
+
+		if (resistenciaV2 && soporteV2) {
+			const limiteInferior = Math.max(
+				Number(resistenciaV2.zone_low),
+				Number(soporteV2.zone_low)
+			);
+			const limiteSuperior = Math.min(
+				Number(resistenciaV2.zone_high),
+				Number(soporteV2.zone_high)
+			);
+
+			niveles.v2.confluencia =
+				Number.isFinite(limiteInferior) &&
+				Number.isFinite(limiteSuperior) &&
+				limiteInferior <= limiteSuperior
+					? {
+						min: limiteInferior,
+						max: limiteSuperior,
+						ancho: limiteSuperior - limiteInferior
+					}
+					: null;
+		} else {
+			niveles.v2.confluencia = null;
+		}
+
+		// Comparación independiente de niveles tradicionales y estructuras V2.
+		/** @param {any} a @param {any} b */
+		const calcularInterseccion = (a, b) => {
+			if (!a || !b) return null;
+
+			const min = Math.max(Number(a.min ?? a.zone_low), Number(b.min ?? b.zone_low));
+			const max = Math.min(Number(a.max ?? a.zone_high), Number(b.max ?? b.zone_high));
+
+			return Number.isFinite(min) && Number.isFinite(max) && min <= max
+				? { min, max, ancho: max - min }
+				: null;
+		};
+
+		niveles.confluenciaTradicional = calcularInterseccion(
+			niveles.superior,
+			niveles.inferior
+		);
+
+		if (resistenciaV2 && soporteV2) {
+			const limiteSuperiorSoporte = Number(soporteV2.zone_high);
+			const limiteInferiorResistencia = Number(resistenciaV2.zone_low);
+
+			niveles.v2.separacion = niveles.v2.confluencia
+				? 0
+				: Math.max(0, limiteInferiorResistencia - limiteSuperiorSoporte);
+		} else {
+			niveles.v2.separacion = null;
+		}
 
 		const timestamp = Date.parse(evaluacion.evaluated_at);
 		const antiguedad = Date.now() - timestamp;
@@ -1064,6 +1200,8 @@
 							</div>
 						</div>
 
+						<details class="autonomous-more">
+							<summary>⌄ Ver detalles del escenario y precios</summary>
 						<div class="autonomous-structure">
 							<div class="autonomous-structure-heading">
 								<strong>Lectura autónoma del escenario</strong>
@@ -1096,7 +1234,110 @@
 							<div><span>Take profit</span><strong>{formato(oportunidad.take_profit, 4)}</strong></div>
 							<div><span>Riesgo/beneficio</span><strong>{oportunidad.risk_reward == null ? '—' : `${formato(oportunidad.risk_reward, 2)}:1`}</strong></div>
 						</div>
+						</details>
 
+						{#if true}
+							{@const historialTZ = /** @type {Array<{movimiento_favorable?: number|string|null, movimiento_adverso?: number|string|null, bar_time_ms: number, precio_observado: number, precio_referencia: number}>} */ (oportunidad.seguimiento || [])}
+							{@const primerRegistroTZ = historialTZ[0] || null}
+							{@const ultimoRegistroTZ = historialTZ[historialTZ.length - 1] || null}
+							{@const maxFavorableTZ = Math.max(0, ...historialTZ.map(r => Number(r.movimiento_favorable) || 0))}
+							{@const maxAdversoTZ = Math.max(0, ...historialTZ.map(r => Number(r.movimiento_adverso) || 0))}
+							{@const preciosGraficaTZ = historialTZ.map(registro => Number(registro.precio_observado)).filter(Number.isFinite)}
+							{@const referenciaGraficaTZ = Number(primerRegistroTZ?.precio_referencia)}
+							{@const minimoGraficaTZ = Math.min(...preciosGraficaTZ, Number.isFinite(referenciaGraficaTZ) ? referenciaGraficaTZ : 0)}
+							{@const maximoGraficaTZ = Math.max(...preciosGraficaTZ, Number.isFinite(referenciaGraficaTZ) ? referenciaGraficaTZ : 0)}
+							{@const rangoGraficaTZ = Math.max(maximoGraficaTZ - minimoGraficaTZ, 0.000001)}
+							{@const puntosGraficaTZ = historialTZ.map((registro, indice) => `${24 + indice * 552 / Math.max(historialTZ.length - 1, 1)},${126 - ((Number(registro.precio_observado) - minimoGraficaTZ) / rangoGraficaTZ) * 102}`).join(' ')}
+							{@const referenciaYGraficaTZ = 126 - ((referenciaGraficaTZ - minimoGraficaTZ) / rangoGraficaTZ) * 102}
+							{@const indiceMaximoGraficaTZ = preciosGraficaTZ.indexOf(Math.max(...preciosGraficaTZ))}
+							{@const indiceMinimoGraficaTZ = preciosGraficaTZ.indexOf(Math.min(...preciosGraficaTZ))}
+							{@const xMaximoGraficaTZ = 24 + indiceMaximoGraficaTZ * 552 / Math.max(historialTZ.length - 1, 1)}
+							{@const xMinimoGraficaTZ = 24 + indiceMinimoGraficaTZ * 552 / Math.max(historialTZ.length - 1, 1)}
+							{@const yMaximoGraficaTZ = 126 - ((Math.max(...preciosGraficaTZ) - minimoGraficaTZ) / rangoGraficaTZ) * 102}
+							{@const yMinimoGraficaTZ = 126 - ((Math.min(...preciosGraficaTZ) - minimoGraficaTZ) / rangoGraficaTZ) * 102}
+
+							{@const historialRecienteTZ = historialTZ.slice(-5)}
+							{@const primerRecienteTZ = historialRecienteTZ[0] || null}
+							{@const ladoTZ = String(oportunidad.side || '').toUpperCase()}
+							{@const referenciaTZ = Number(primerRegistroTZ?.precio_referencia)}
+							{@const precioActualTZ = Number(ultimoRegistroTZ?.precio_observado)}
+							{@const precioInicioRecienteTZ = Number(primerRecienteTZ?.precio_observado)}
+							{@const distanciaFavorableTZ = ladoTZ === 'BUY' ? precioActualTZ - referenciaTZ : referenciaTZ - precioActualTZ}
+							{@const cambioRecienteTZ = ladoTZ === 'BUY' ? precioActualTZ - precioInicioRecienteTZ : precioInicioRecienteTZ - precioActualTZ}
+							{@const promedioMovimientoTZ = historialRecienteTZ.length > 1 ? historialRecienteTZ.slice(1).reduce((total, registro, indice) => total + Math.abs(Number(registro.precio_observado) - Number(historialRecienteTZ[indice].precio_observado)), 0) / (historialRecienteTZ.length - 1) : 0}
+							{@const movimientoLeveTZ = Math.abs(cambioRecienteTZ) <= promedioMovimientoTZ}
+							{@const estadoEvolucionTZ = !primerRegistroTZ || historialRecienteTZ.length < 2 || !Number.isFinite(distanciaFavorableTZ) || !Number.isFinite(cambioRecienteTZ) || cambioRecienteTZ === 0 || distanciaFavorableTZ === 0
+								? 'OBSERVANDO'
+								: distanciaFavorableTZ > 0
+									? (cambioRecienteTZ > 0 ? (movimientoLeveTZ ? 'AVANCE LEVE' : 'AVANCE FAVORABLE') : (movimientoLeveTZ ? 'RETROCESO LEVE' : 'RETROCESO'))
+									: (cambioRecienteTZ > 0 ? (movimientoLeveTZ ? 'RECUPERACIÓN LEVE' : 'RECUPERACIÓN PARCIAL') : (movimientoLeveTZ ? 'DETERIORO LEVE' : 'DETERIORO'))}
+							{@const contextoEvolucionTZ = distanciaFavorableTZ > 0 ? 'En terreno favorable respecto al inicio' : distanciaFavorableTZ < 0 ? 'Aún en terreno adverso respecto al inicio' : 'En el precio de referencia'}
+							<div class="autonomous-history">
+							<strong>Evolución histórica LONG / SHORT</strong>
+							{#if primerRegistroTZ}
+								<div class="autonomous-evolution-summary">
+									<div>
+										<span>Estado actual</span>
+										<strong>{estadoEvolucionTZ}</strong>
+									</div>
+									<div>
+										<span>Situación frente al inicio</span>
+										<strong>{contextoEvolucionTZ}</strong>
+									</div>
+									<div>
+										<span>Distancia al inicio</span>
+										<strong>{formato(Math.abs(distanciaFavorableTZ), 4)} puntos {distanciaFavorableTZ > 0 ? 'a favor' : distanciaFavorableTZ < 0 ? 'en contra' : ''}</strong>
+									</div>
+								</div>
+								<details class="autonomous-history-more">
+									<summary>⌄ Ver gráfica y registros históricos</summary>
+								<div class="autonomous-prices">
+									<div><span>Precio inicial</span><strong>{formato(primerRegistroTZ.precio_referencia, 4)}</strong></div>
+									<div><span>Último precio</span><strong>{formato(ultimoRegistroTZ.precio_observado, 4)}</strong></div>
+									<div><span>Máximo avance</span><strong>{formato(maxFavorableTZ, 4)}</strong></div>
+									<div><span>Máximo retroceso</span><strong>{formato(maxAdversoTZ, 4)}</strong></div>
+								</div>
+								<div class="autonomous-chart">
+									<div class="autonomous-chart-heading">
+										<strong>Trayectoria del precio</strong>
+										<span>Desde el inicio del seguimiento</span>
+									</div>
+									<svg viewBox="0 0 600 150" preserveAspectRatio="none" role="img" aria-label="Gráfica histórica del precio y referencia inicial">
+										<line class="chart-grid" x1="24" y1="24" x2="576" y2="24" />
+										<line class="chart-grid" x1="24" y1="75" x2="576" y2="75" />
+										<line class="chart-grid" x1="24" y1="126" x2="576" y2="126" />
+										<line class="chart-reference" x1="24" y1={referenciaYGraficaTZ} x2="576" y2={referenciaYGraficaTZ} />
+										<polyline class="chart-price-line" points={puntosGraficaTZ} />
+										<circle class="chart-start-point" cx="24" cy={126 - ((Number(historialTZ[0].precio_observado) - minimoGraficaTZ) / rangoGraficaTZ) * 102} r="4" />
+										<circle class="chart-current-point" cx={24 + (historialTZ.length - 1) * 552 / Math.max(historialTZ.length - 1, 1)} cy={126 - ((Number(ultimoRegistroTZ.precio_observado) - minimoGraficaTZ) / rangoGraficaTZ) * 102} r="5" />
+										<circle class="chart-extreme-high" cx={xMaximoGraficaTZ} cy={yMaximoGraficaTZ} r="4" />
+										<circle class="chart-extreme-low" cx={xMinimoGraficaTZ} cy={yMinimoGraficaTZ} r="4" />
+									</svg>
+									<div class="autonomous-chart-legend">
+										<span><i class="legend-price"></i> Precio</span>
+										<span><i class="legend-reference"></i> Referencia inicial</span>
+										<span><i class="legend-high"></i> Máximo</span>
+										<span><i class="legend-low"></i> Mínimo</span>
+									</div>
+								</div>
+								<div class="autonomous-history-list">
+									{#each historialTZ.slice(-8) as registro (registro.bar_time_ms)}
+										<div>
+										<span>{new Date(Number(registro.bar_time_ms)).toLocaleString()}</span>
+										<strong>{formato(registro.precio_observado, 4)}</strong>
+										<small>+{formato(registro.movimiento_favorable, 4)} / -{formato(registro.movimiento_adverso, 4)}</small>
+										</div>
+									{/each}
+								</div>
+								</details>
+							{:else}
+								<p>Sin registros de evolución todavía. Se mostrarán al comenzar el seguimiento M5.</p>
+							{/if}
+							</div>
+						{/if}
+
+						<details class="autonomous-more">
+							<summary>⌄ Ver explicación y horarios</summary>
 						{#if oportunidad.detalle}
 							<p class="autonomous-detail">{oportunidad.detalle}</p>
 						{/if}
@@ -1105,6 +1346,7 @@
 							<span>Inicio: {oportunidad.started_at ? new Date(oportunidad.started_at).toLocaleString() : '—'}</span>
 							<span>Evaluación: {oportunidad.last_evaluated_at ? new Date(oportunidad.last_evaluated_at).toLocaleString() : '—'}</span>
 						</div>
+						</details>
 						{#if mostrarOcultasTradingZone}
 							<div class="autonomous-card-actions">
 								<button class="secondary-button" on:click={() => restaurarOportunidadTradingZone(oportunidad.id)}>Restaurar</button>
@@ -1233,22 +1475,34 @@
 										{#if evento.event_type === 'ENTRY_SETUP_STARTED' || evento.event_type === 'ENTRY_SETUP_CONFIRMED'}
 											{@const lecturaEvento = analizarEvento(evento)}
 											<div class="context-reading event-context-reading">
-												<div class={`reading-group ${lecturaEvento.clase}`}>
-													<strong>{lecturaEvento.titulo}</strong>
-													<span>{lecturaEvento.detalle}</span>
-												</div>
-											<small class="reading-note">Evaluación contextual de la oportunidad antes de tomarla. No modifica la señal BUY/SELL ni decide automáticamente la entrada.</small>
+												<details class="reading-collapse">
+								<summary class={`reading-group ${lecturaEvento.clase}`}>
+									<strong>{lecturaEvento.titulo}</strong>
+								</summary>
+								<div class="reading-hidden-content">
+									<span>{lecturaEvento.detalle}</span>
+									<small class="reading-note">Evaluación contextual de la oportunidad antes de tomarla. No modifica la señal BUY/SELL ni decide automáticamente la entrada.</small>
+								</div>
+							</details>
 											</div>
 										{/if}
 										<div class="context-reading intraday-reading">
-	<div class={`reading-group ${estrategia.clase}`}>
-		<strong>Estrategia intradía · {estrategia.titulo}</strong>
-		<span>{estrategia.detalle}</span>
-		<small class="reading-note">Evaluación auxiliar con tendencia, EMA 9/20, EMA 200 y TradingZone. No ejecuta operaciones ni modifica la señal original.</small>
-	</div>
+	<details class="reading-collapse">
+							<summary class={`reading-group ${estrategia.clase}`}>
+								<strong>Estrategia intradía · {estrategia.titulo}</strong>
+							</summary>
+							<div class="reading-hidden-content">
+								<span>{estrategia.detalle}</span>
+								<small class="reading-note">Evaluación auxiliar con tendencia, EMA 9/20, EMA 200 y TradingZone. No ejecuta operaciones ni modifica la señal original.</small>
+							</div>
+						</details>
 </div>
 <div class="context-reading tradingzone-reading">
-											<div class={`reading-group ${rumboAutonomo?.clase || 'mixed'}`}>
+											<details class="reading-collapse">
+								<summary class={`reading-group ${rumboAutonomo?.clase || 'mixed'}`}>
+									<strong>TradingZone autónomo · {rumboAutonomo?.rumbo || 'ESPERAR'}</strong>
+								</summary>
+								<div class="reading-hidden-content">
 												<strong>TradingZone autónomo · {rumboAutonomo?.rumbo || 'ESPERAR'}</strong>
 												{#if rumboAutonomo}
 													<span>Etapa: {rumboAutonomo.etapa.replaceAll('_', ' ')} · Puntaje: {rumboAutonomo.puntaje ?? '—'}</span>
@@ -1259,9 +1513,13 @@
 												{:else}
 													<span>No hay un escenario autónomo activo para este mercado. TradingZone continúa observando.</span>
 												{/if}
-											</div>
-											<div class={`reading-group ${lecturaTZ.clase}`}>
-												<strong>TradingZone · {lecturaTZ.titulo}</strong>
+								</div>
+							</details>
+											<details class="reading-collapse">
+								<summary class={`reading-group ${lecturaTZ.clase}`}>
+									<strong>TradingZone · {lecturaTZ.titulo}</strong>
+								</summary>
+								<div class="reading-hidden-content">
 												<span>{lecturaTZ.detalle}</span>
 												{#if lecturaTZ.evaluacion}
 													{@const tz = lecturaTZ.evaluacion}
@@ -1285,7 +1543,21 @@
 										{:else}
 											<span>Métricas estructurales pendientes.</span>
 										{/if}
-															</section>
+															
+										{#if niveles.v2.resistencia}
+											{@const v2 = niveles.v2.resistencia}
+											<strong>TradingZone V2 · {v2.jerarquia_calculada}</strong>
+											<span>Distancia estructural: {formato(v2.distancia_atr, 2)} ATR · {v2.proximidad}</span>
+<span>Zona V2: {formato(v2.zone_low, 2)} – {formato(v2.zone_high, 2)}</span>
+											<span>Pivotes: {v2.pivot_count} · Contactos: {v2.touch_count} · Defensas: {v2.defense_count} · Rechazos: {v2.rejection_count}</span>
+											<span>Rupturas: {v2.breakout_count} · Retesteos: {v2.retest_count}</span>
+											<span>{v2.lectura_presion} · Presión: {v2.pressure_side}</span>
+											<span>ATR: {v2.lectura_atr} · Ratio: {formato(v2.atr_ratio, 2)}</span>
+											<span>{v2.capacidad_ruptura}</span>
+										{:else}
+											<span>TradingZone V2: no hay resistencia activa aplicable al precio actual.</span>
+										{/if}
+</section>
 															<section class="context-block">
 																<strong>SOPORTE INFERIOR</strong>
 																<span>{niveles.inferior.min != null ? `${formato(niveles.inferior.min, 2)} – ${formato(niveles.inferior.max, 2)}` : 'Sin nivel activo'}</span>
@@ -1301,7 +1573,21 @@
 										{:else}
 											<span>Métricas estructurales pendientes.</span>
 										{/if}
-															</section>
+															
+										{#if niveles.v2.soporte}
+											{@const v2 = niveles.v2.soporte}
+											<strong>TradingZone V2 · {v2.jerarquia_calculada}</strong>
+											<span>Distancia estructural: {formato(v2.distancia_atr, 2)} ATR · {v2.proximidad}</span>
+<span>Zona V2: {formato(v2.zone_low, 2)} – {formato(v2.zone_high, 2)}</span>
+											<span>Pivotes: {v2.pivot_count} · Contactos: {v2.touch_count} · Defensas: {v2.defense_count} · Rechazos: {v2.rejection_count}</span>
+											<span>Rupturas: {v2.breakout_count} · Retesteos: {v2.retest_count}</span>
+											<span>{v2.lectura_presion} · Presión: {v2.pressure_side}</span>
+											<span>ATR: {v2.lectura_atr} · Ratio: {formato(v2.atr_ratio, 2)}</span>
+											<span>{v2.capacidad_ruptura}</span>
+										{:else}
+											<span>TradingZone V2: no hay soporte activa aplicable al precio actual.</span>
+										{/if}
+</section>
 															<section class="context-block">
 																<strong>RESISTENCIA ROTA</strong>
 																{#if niveles.rotoSuperior}
@@ -1322,10 +1608,35 @@
 															</section>
 														</div>
 													{/if}
-													{#if tz.motivo}<span>Motivo: {tz.motivo}</span>{/if}
+													{#if niveles.confluenciaTradicional}
+							<div class="context-block">
+								<strong>CONFLUENCIA · NIVELES TRADICIONALES</strong>
+								<span>El soporte y la resistencia tradicionales se superponen.</span>
+								<span>Zona compartida: {formato(niveles.confluenciaTradicional.min, 2)} – {formato(niveles.confluenciaTradicional.max, 2)}</span>
+								<span>Ancho compartido: {formato(niveles.confluenciaTradicional.ancho, 2)} puntos.</span>
+							</div>
+						{/if}
+
+						{#if niveles.v2.confluencia}
+							<div class="context-block">
+								<strong>CONFLUENCIA · ESTRUCTURAS V2</strong>
+								<span>Las zonas estructurales V2 de soporte y resistencia se superponen.</span>
+								<span>Zona compartida: {formato(niveles.v2.confluencia.min, 2)} – {formato(niveles.v2.confluencia.max, 2)}</span>
+								<span>Ancho compartido: {formato(niveles.v2.confluencia.ancho, 2)} puntos.</span>
+							</div>
+						{:else if niveles.v2.resistencia && niveles.v2.soporte}
+							<div class="context-block">
+								<strong>ESTRUCTURAS V2 · SIN SOLAPAMIENTO</strong>
+								<span>Soporte y resistencia V2 son zonas independientes.</span>
+								<span>Separación entre zonas: {formato(niveles.v2.separacion, 2)} puntos.</span>
+							</div>
+						{/if}
+
+						{#if tz.motivo}<span>Motivo: {tz.motivo}</span>{/if}
 													<small class="reading-note">Evaluación independiente. No modifica la señal original ni ejecuta operaciones.</small>
 												{/if}
 											</div>
+							</details>
 										</div>
 									</div>
 									<div class="event-detail">
@@ -2532,5 +2843,364 @@
 .autonomous-section > .section-heading .autonomous-count {
     color: #f8fafc !important;
 }
+
+
+
+	.autonomous-section > .section-heading .autonomous-controls .secondary-button {
+		color: #60a5fa !important;
+	}
+
+	.autonomous-history {
+		margin-top: 18px;
+		padding: 14px;
+		border: 1px solid var(--border-color, #303746);
+		border-radius: 12px;
+		background: var(--surface-secondary, rgba(120, 130, 150, 0.06));
+	}
+
+	.autonomous-history > strong {
+		display: block;
+		margin-bottom: 12px;
+		font-size: 0.88rem;
+	}
+
+	.autonomous-history-list {
+		display: flex;
+		flex-direction: column;
+		gap: 7px;
+		margin-top: 12px;
+	}
+
+	.autonomous-history-list > div {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		gap: 3px 12px;
+		padding: 9px 10px;
+		border-radius: 8px;
+		background: var(--surface-primary, rgba(120, 130, 150, 0.08));
+	}
+
+	.autonomous-history-list span {
+		font-size: 0.70rem;
+		color: var(--text-secondary, #aab4c3);
+	}
+
+	.autonomous-history-list strong {
+		font-size: 0.84rem;
+		text-align: right;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.autonomous-history-list small {
+		grid-column: 1 / -1;
+		font-size: 0.70rem;
+		color: var(--text-secondary, #aab4c3);
+		font-variant-numeric: tabular-nums;
+	}
+
+
+.autonomous-evolution-summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 8px;
+    margin: 12px 0;
+}
+
+.autonomous-evolution-summary > div {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 10px;
+    border-radius: 8px;
+    background: var(--surface-primary, rgba(120, 130, 150, 0.08));
+}
+
+.autonomous-evolution-summary span {
+    font-size: 0.70rem;
+    color: var(--text-secondary, #aab4c3);
+}
+
+.autonomous-evolution-summary strong {
+    font-size: 0.82rem;
+}
+
+
+.autonomous-chart {
+    margin: 14px 0;
+    padding: 12px;
+    border: 1px solid var(--border-color, #303746);
+    border-radius: 10px;
+    background: var(--surface-primary, rgba(120, 130, 150, 0.05));
+}
+
+.autonomous-chart-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.autonomous-chart-heading strong {
+    font-size: 0.82rem;
+}
+
+.autonomous-chart-heading span,
+.autonomous-chart-legend {
+    font-size: 0.72rem;
+    color: #d1d9e6;
+}
+
+.autonomous-chart svg {
+    display: block;
+    width: 100%;
+    height: 155px;
+    overflow: visible;
+}
+
+.autonomous-chart .chart-grid {
+    stroke: #8492a6;
+    stroke-width: 1;
+    opacity: 0.45;
+}
+
+.autonomous-chart .chart-reference {
+    stroke: #d1d9e6;
+    stroke-width: 2;
+    stroke-dasharray: 7 5;
+}
+
+.autonomous-chart .chart-price-line {
+    fill: none;
+    stroke: #38bdf8;
+    stroke-width: 3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+}
+
+.autonomous-chart .chart-start-point {
+    fill: #d1d9e6;
+}
+
+.autonomous-chart .chart-current-point {
+    fill: #38bdf8;
+    stroke: #172033;
+    stroke-width: 2;
+}
+
+.autonomous-chart .chart-extreme-high {
+    fill: #4ade80;
+}
+
+.autonomous-chart .chart-extreme-low {
+    fill: #fb923c;
+}
+
+.autonomous-chart-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 8px;
+}
+
+.autonomous-chart-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.autonomous-chart-legend i {
+    display: inline-block;
+    width: 13px;
+    height: 3px;
+    border-radius: 3px;
+}
+
+.legend-price { background: #38bdf8; }
+.legend-reference { background: #d1d9e6; }
+.legend-high { background: #4ade80; }
+.legend-low { background: #fb923c; }
+
+/* ESTILOS DE EVOLUCION HISTORICA */
+
+.autonomous-history {
+    margin-top: 20px;
+    padding: 16px;
+    border: 1px solid #46536a;
+    border-radius: 13px;
+    background: #182233;
+    color: #e5edf8;
+}
+
+.autonomous-history > strong {
+    display: block;
+    margin-bottom: 15px;
+    color: #f1f5f9;
+    font-size: 0.96rem;
+    font-weight: 750;
+}
+
+.autonomous-evolution-summary > div {
+    background: #25344a;
+    border: 1px solid #3b4b63;
+    border-radius: 9px;
+}
+
+.autonomous-evolution-summary span {
+    color: #b8c6d9;
+}
+
+.autonomous-evolution-summary strong {
+    color: #f8fafc;
+    line-height: 1.4;
+}
+
+.autonomous-history .autonomous-prices {
+    margin-top: 12px;
+}
+
+.autonomous-history .autonomous-prices > div {
+    padding: 10px;
+    border: 1px solid #34445c;
+    border-radius: 8px;
+    background: #202e42;
+}
+
+.autonomous-history .autonomous-prices span {
+    color: #b8c6d9;
+}
+
+.autonomous-history .autonomous-prices strong {
+    color: #f8fafc;
+    font-variant-numeric: tabular-nums;
+}
+
+.autonomous-history-list {
+    gap: 6px;
+    margin-top: 14px;
+}
+
+.autonomous-history-list > div {
+    background: #25344a;
+    border: 1px solid #35465e;
+    border-radius: 7px;
+}
+
+.autonomous-history-list > div:nth-child(even) {
+    background: #1e2b3e;
+}
+
+.autonomous-history-list span {
+    color: #c2cede;
+}
+
+.autonomous-history-list strong {
+    color: #f8fafc;
+}
+
+.autonomous-history-list small {
+    color: #aebed2;
+}
+
+.autonomous-history .autonomous-chart {
+    background: #111c2d;
+    border-color: #46536a;
+}
+
+.autonomous-chart-heading strong {
+    color: #f1f5f9;
+}
+
+.autonomous-chart-heading span,
+.autonomous-chart-legend {
+    color: #c2cede;
+}
+
+.autonomous-times {
+    margin-top: 15px;
+}
+
+/* FIN ESTILOS DE EVOLUCION HISTORICA */
+
+	.autonomous-more,
+	.autonomous-history-more {
+		margin: 10px 0;
+		border: 1px solid var(--border-color, #303746);
+		border-radius: 9px;
+		background: rgba(96, 165, 250, 0.045);
+	}
+
+	.autonomous-more > summary,
+	.autonomous-history-more > summary {
+		padding: 10px 12px;
+		color: #60a5fa;
+		font-size: 0.82rem;
+		font-weight: 600;
+		cursor: pointer;
+		list-style: none;
+	}
+
+	.autonomous-more > summary::-webkit-details-marker,
+	.autonomous-history-more > summary::-webkit-details-marker {
+		display: none;
+	}
+
+	.autonomous-more > summary::before,
+	.autonomous-history-more > summary::before {
+		content: "＋";
+		margin-right: 8px;
+	}
+
+	.autonomous-more[open] > summary::before,
+	.autonomous-history-more[open] > summary::before {
+		content: "−";
+	}
+
+	.autonomous-more[open],
+	.autonomous-history-more[open] {
+		padding-bottom: 10px;
+	}
+
+
+	.reading-collapse {
+		margin: 5px 0;
+		border: 1px solid var(--border-color, #303746);
+		border-radius: 9px;
+		overflow: hidden;
+	}
+
+	.reading-collapse > summary {
+		display: block;
+		padding: 10px 12px;
+		cursor: pointer;
+		list-style: none;
+	}
+
+	.reading-collapse > summary::-webkit-details-marker {
+		display: none;
+	}
+
+	.reading-collapse > summary::after {
+		content: "＋";
+		float: right;
+		color: #60a5fa;
+		font-weight: 700;
+	}
+
+	.reading-collapse[open] > summary::after {
+		content: "−";
+	}
+
+	.reading-hidden-content {
+		padding: 8px 12px 12px;
+	}
+
+	.reading-hidden-content > span,
+	.reading-hidden-content > small {
+		display: block;
+		margin-top: 5px;
+	}
 
 </style>
