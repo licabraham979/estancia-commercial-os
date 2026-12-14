@@ -86,7 +86,8 @@ export async function GET({ request }) {
                 .select('setup_id, market, side, bar_time_ms, precio_referencia, precio_observado, movimiento_favorable, movimiento_adverso, created_at')
                 .eq('owner_id', auth.ownerId)
                 .in('setup_id', setupIds)
-                .order('bar_time_ms', { ascending: true });
+                .order('bar_time_ms', { ascending: false })
+                .limit(1000);
 
             if (errorHistorial) throw errorHistorial;
             seguimientos = historial || [];
@@ -97,6 +98,10 @@ export async function GET({ request }) {
 
         for (const registro of seguimientos) {
             (historialPorSetup[registro.setup_id] ||= []).push(registro);
+        }
+
+        for (const historial of Object.values(historialPorSetup)) {
+            historial.reverse();
         }
 
         const { data: lotes, error: errorLotes } = await supabaseServer
