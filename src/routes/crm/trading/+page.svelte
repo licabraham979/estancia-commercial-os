@@ -23,6 +23,7 @@
 	/** @type {Array<any>} */
 	let oportunidadesAutonomas = $state([]);
 	let errorOportunidadesAutonomas = $state('');
+	let cargandoOportunidadesAutonomas = false;
 
 	let resumenEventos = $state({ eventos_registrados: 0, entradas_confirmadas: 0, operaciones_realizadas: 0, resultado_acumulado: 0 });
 	let cargandoEventos = $state(false);
@@ -114,7 +115,7 @@
 			oportunidadesOcultas = [];
 		}
 		actualizarTodo();
-		const intervalo = setInterval(actualizarTodo, 15000);
+		const intervalo = setInterval(cargarOportunidadesAutonomas, 15000);
 		return () => clearInterval(intervalo);
 	});
 
@@ -209,6 +210,8 @@
 	}
 
 	async function cargarOportunidadesAutonomas() {
+		if (cargandoOportunidadesAutonomas) return;
+		cargandoOportunidadesAutonomas = true;
 		errorOportunidadesAutonomas = '';
 		try {
 			const response = await fetch('/api/tradingzone/oportunidades', {
@@ -223,6 +226,8 @@
 			errorOportunidadesAutonomas = error instanceof Error
 				? error.message
 				: 'Error de conexión con las oportunidades autónomas.';
+		} finally {
+			cargandoOportunidadesAutonomas = false;
 		}
 	}
 
