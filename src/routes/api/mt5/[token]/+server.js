@@ -447,7 +447,10 @@ export async function POST({ request, params }) {
 
 		const sourceKey = `${payload.market}:${payload.bar_time_ms}`;
 
-		const { data: lote, error: loteError } = await supabaseServer
+		let lote = null;
+		let snapshotDuplicado = false;
+
+		const { data: loteNuevo, error: loteError } = await supabaseServer
 			.from('trading_lotes')
 			.insert({
 				owner_id: ownerId,
@@ -476,28 +479,28 @@ export async function POST({ request, params }) {
 						.maybeSingle();
 
 				if (!consultaError && existente) {
-					return json({
-						success: true,
-						duplicate: true,
-						lote_id: existente.id,
-						market: payload.market,
-						bar_time_ms: payload.bar_time_ms
-					});
+					lote = existente;
+					snapshotDuplicado = true;
 				}
 			}
 
-			console.error('MT5: error guardando snapshot:', loteError);
+			if (!lote) {
+				console.error('MT5: error guardando snapshot:', loteError);
 
-			return json(
-				{ error: 'No se pudo guardar el snapshot.' },
-				{ status: 500 }
-			);
+				return json(
+					{ error: 'No se pudo guardar el snapshot.' },
+					{ status: 500 }
+				);
+			}
+		} else {
+			lote = loteNuevo;
 		}
 
 		let tradingZone = null;
 		let tradingZoneV2 = null;
 		/** @type {Record<string, unknown>} */
 		let tradingZoneV2MT = {};
+		const etapasPendientes = [];
 
 		// Ambos procesamientos usan únicamente velas M1 completas
 		// con ATR M5 válido. V2 permanece independiente del motor tradicional.
@@ -519,8 +522,17 @@ export async function POST({ request, params }) {
 					'MT5: error actualizando TradingZone:',
 					error
 				);
+				etapasPendientes.push('tradingzone');
 			} else {
 				tradingZone = data;
+
+				const actualizacionAceptada =
+					data?.actualizada === true ||
+					data?.motivo === 'VELA_YA_EVALUADA';
+
+				if (!actualizacionAceptada) {
+					etapasPendientes.push('tradingzone');
+				}
 			}
 
 			// Detector estructural V2: no modifica señales ni entradas.
@@ -540,14 +552,28 @@ export async function POST({ request, params }) {
 						'MT5: error procesando TradingZone V2:',
 						errorV2
 					);
+					etapasPendientes.push('tradingzone_v2_m1');
 				} else {
 					tradingZoneV2 = dataV2;
+
+					const estadosV2Aceptados = [
+						'PROCESSED',
+						'ALREADY_PROCESSED',
+						'WAITING_FOR_DATA'
+					];
+
+					if (
+						!estadosV2Aceptados.includes(dataV2?.status)
+					) {
+						etapasPendientes.push('tradingzone_v2_m1');
+					}
 				}
 			} catch (errorV2) {
 				console.error(
 					'MT5: excepción procesando TradingZone V2:',
 					errorV2
 				);
+				etapasPendientes.push('tradingzone_v2_m1');
 			}
 
 			// Estructuras independientes M15, M30 y H4.
@@ -581,21 +607,50 @@ export async function POST({ request, params }) {
 							`MT5: error procesando TradingZone V2 ${timeframe}:`,
 							error
 						);
+						etapasPendientes.push(`tradingzone_v2_${timeframe.toLowerCase()}`);
 					} else {
 						tradingZoneV2MT[timeframe] = data;
+
+						const estadosMTAceptados = [
+							'PROCESSED',
+							'WAITING_FOR_DATA',
+							'WAITING_FOR_HISTORY'
+						];
+
+						if (
+							!estadosMTAceptados.includes(data?.status)
+						) {
+							etapasPendientes.push(`tradingzone_v2_${timeframe.toLowerCase()}`);
+						}
 					}
 				} catch (error) {
 					console.error(
 						`MT5: excepción procesando TradingZone V2 ${timeframe}:`,
 						error
 					);
+					etapasPendientes.push(`tradingzone_v2_${timeframe.toLowerCase()}`);
 				}
 			}
 		}
 
+		if (etapasPendientes.length > 0) {
+			return json(
+				{
+					success: false,
+					retry: true,
+					duplicate: snapshotDuplicado,
+					lote_id: lote.id,
+					market: payload.market,
+					bar_time_ms: payload.bar_time_ms,
+					pending_stages: etapasPendientes
+				},
+				{ status: 503 }
+			);
+		}
+
 		return json({
 			success: true,
-			duplicate: false,
+			duplicate: snapshotDuplicado,
 			lote_id: lote.id,
 			market: payload.market,
 			bar_time_ms: payload.bar_time_ms,

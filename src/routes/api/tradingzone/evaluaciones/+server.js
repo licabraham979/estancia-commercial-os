@@ -31,6 +31,9 @@ export async function GET({ request }) {
         const auth = await autenticar(request);
         if (auth.error) return auth.error;
 
+        const mercadosPermitidos = ['BTCUSD', 'GOLD', 'US100Cash', 'US30Cash'];
+
+        // Evaluaciones tradicionales: se conserva la consulta original.
         const { data, error } = await supabaseServer
             .from('tradingzone_evaluaciones')
             .select(`
@@ -46,7 +49,7 @@ export async function GET({ request }) {
                 atr_ratio_m5, atr_estado, evaluated_at
             `)
             .eq('owner_id', auth.ownerId)
-            .in('mercado', ['BTCUSD', 'GOLD', 'US100Cash', 'US30Cash'])
+            .in('mercado', mercadosPermitidos)
             .order('evaluated_at', { ascending: false })
             .limit(100);
 
@@ -62,6 +65,7 @@ export async function GET({ request }) {
 
         const evaluaciones = [...ultimaPorMercado.values()];
 
+        // Estructura tradicional vinculada por ID.
         const idsNiveles = [
             ...new Set(
                 evaluaciones.flatMap((e) => [
@@ -99,6 +103,46 @@ export async function GET({ request }) {
             );
         }
 
+        // Estructura V2 independiente: no altera las evaluaciones tradicionales.
+        /** @type {any[]} */
+        let estructurasV2 = [];
+        let estructuraV2Disponible = true;
+
+        try {
+            const { data: estructuras, error: errorV2 } = await supabaseServer
+                .from('tradingzone_estructura_v2')
+                .select(`
+                    id, market, structure_key, level_role, hierarchy,
+                    zone_low, zone_high, pivot_price,
+                    atr_reference, atr_average, atr_ratio,
+                    touch_count, pivot_count, defense_count,
+                    rejection_count, breakout_count, retest_count,
+                    pressure_side, pressure_score, structure_state,
+                    first_pivot_time_ms, last_pivot_time_ms,
+                    last_touch_time_ms, last_breakout_time_ms,
+                    last_retest_time_ms, last_processed_bar_ms,
+                    metrics, updated_at
+                `)
+                .eq('owner_id', auth.ownerId)
+                .in('market', mercadosPermitidos)
+                .order('updated_at', { ascending: false })
+                .limit(1000);
+
+            if (errorV2) throw errorV2;
+
+            estructurasV2 = estructuras || [];
+        } catch (errorV2) {
+            estructuraV2Disponible = false;
+            console.error('[TradingZone V2 estructuras]', errorV2);
+        }
+
+        const estructurasPorMercado = Object.fromEntries(
+            mercadosPermitidos.map((mercado) => [
+                mercado,
+                estructurasV2.filter((/** @type {any} */ estructura) => estructura.market === mercado)
+            ])
+        );
+
         const resultado = evaluaciones.map((evaluacion) => ({
             ...evaluacion,
             niveles_estructura: {
@@ -108,12 +152,14 @@ export async function GET({ request }) {
                 inferior: evaluacion.zona_inferior_id
                     ? nivelesPorId.get(evaluacion.zona_inferior_id) || null
                     : null
-            }
+            },
+            estructuras_v2: estructurasPorMercado[evaluacion.mercado] || []
         }));
 
         return json({
             success: true,
-            evaluaciones: resultado
+            evaluaciones: resultado,
+            estructura_v2_disponible: estructuraV2Disponible
         });
     } catch (error) {
         console.error('[TradingZone evaluaciones GET]', error);
