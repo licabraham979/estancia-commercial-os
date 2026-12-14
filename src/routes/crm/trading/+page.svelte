@@ -115,7 +115,12 @@
 			oportunidadesOcultas = [];
 		}
 		actualizarTodo();
-		const intervalo = setInterval(cargarOportunidadesAutonomas, 15000);
+		const intervalo = setInterval(() => {
+			void Promise.all([
+				cargarEventos(),
+				cargarOportunidadesAutonomas()
+			]);
+		}, 15000);
 		return () => clearInterval(intervalo);
 	});
 
