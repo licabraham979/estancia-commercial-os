@@ -497,19 +497,44 @@ export async function POST({ request, params }) {
 		}
 
 		let tradingZone = null;
+		let tradingNiveles = null;
 		let tradingZoneV2 = null;
 		/** @type {Record<string, unknown>} */
 		let tradingZoneV2MT = {};
 		const etapasPendientes = [];
 
-		// Ambos procesamientos usan únicamente velas M1 completas
-		// con ATR M5 válido. V2 permanece independiente del motor tradicional.
-		if (
-			payload.timeframes?.M1?.complete === true &&
-			payload.atr_m5?.valid === true
-		) {
-			const { data, error } = await supabaseServer.rpc(
-				'actualizar_tradingzone_automatico',
+		// Los niveles se refrescan con M1 completa, independientemente del ATR.
+		if (payload.timeframes?.M1?.complete === true) {
+			const { data: nivelesData, error: nivelesError } =
+				await supabaseServer.rpc(
+					'refrescar_trading_niveles_ciclo',
+					{
+						p_owner_id: ownerId,
+						p_bar_time_ms: payload.bar_time_ms
+					}
+				);
+
+			if (nivelesError) {
+				console.error(
+					'MT5: error refrescando niveles tradicionales:',
+					nivelesError
+				);
+				etapasPendientes.push('trading_niveles');
+			} else {
+				tradingNiveles = nivelesData;
+
+				if (
+					!['REFRESHED', 'ALREADY_REFRESHED',
+						'WAITING_FOR_MARKETS'].includes(nivelesData?.status)
+				) {
+					etapasPendientes.push('trading_niveles');
+				}
+			}
+
+			// Las evaluaciones tradicionales y V2 requieren ATR M5 válido.
+			if (payload.atr_m5?.valid === true) {
+				const { data, error } = await supabaseServer.rpc(
+					'actualizar_tradingzone_automatico',
 				{
 					p_owner_id: ownerId,
 					p_mercado: payload.market,
@@ -631,6 +656,7 @@ export async function POST({ request, params }) {
 					etapasPendientes.push(`tradingzone_v2_${timeframe.toLowerCase()}`);
 				}
 			}
+			}
 		}
 
 		if (etapasPendientes.length > 0) {
@@ -654,6 +680,7 @@ export async function POST({ request, params }) {
 			lote_id: lote.id,
 			market: payload.market,
 			bar_time_ms: payload.bar_time_ms,
+			trading_niveles: tradingNiveles,
 			tradingzone: tradingZone,
 			tradingzone_v2: tradingZoneV2,
 			tradingzone_v2_multitimeframe: tradingZoneV2MT
