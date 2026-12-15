@@ -116,10 +116,7 @@
 		}
 		actualizarTodo();
 		const intervalo = setInterval(() => {
-			void Promise.all([
-				cargarEventos(),
-				cargarOportunidadesAutonomas()
-			]);
+			void actualizarFuentes();
 		}, 15000);
 		return () => clearInterval(intervalo);
 	});
@@ -138,8 +135,34 @@
 		localStorage.setItem('tradingzone_oportunidades_ocultas', JSON.stringify(oportunidadesOcultas));
 	}
 
+	/** @type {Promise<void> | null} */
+	let actualizacionFuentesEnCurso = null;
+
+	async function actualizarFuentes() {
+		if (actualizacionFuentesEnCurso) {
+			return actualizacionFuentesEnCurso;
+		}
+
+		const tarea = Promise.all([
+			cargarSnapshots(),
+			cargarEventos(),
+			cargarEvaluacionesTradingZone(),
+			cargarOportunidadesAutonomas()
+		]).then(() => {});
+
+		actualizacionFuentesEnCurso = tarea;
+
+		try {
+			await tarea;
+		} finally {
+			if (actualizacionFuentesEnCurso === tarea) {
+				actualizacionFuentesEnCurso = null;
+			}
+		}
+	}
+
 	async function actualizarTodo() {
-		await Promise.all([cargarSnapshots(), cargarEventos(), cargarOperaciones(), cargarEvaluacionesTradingZone(), cargarOportunidadesAutonomas()]);
+		await Promise.all([actualizarFuentes(), cargarOperaciones()]);
 	}
 
 	async function cargarSnapshots() {
