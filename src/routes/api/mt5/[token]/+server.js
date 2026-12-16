@@ -481,6 +481,13 @@ export async function POST({ request, params }) {
 				if (!consultaError && existente) {
 					lote = existente;
 					snapshotDuplicado = true;
+
+					console.warn('[MT5] Snapshot duplicado recuperado:', {
+						market: payload.market,
+						bar_time_ms: payload.bar_time_ms,
+						source_key: sourceKey,
+						lote_id: existente.id
+					});
 				}
 			}
 
