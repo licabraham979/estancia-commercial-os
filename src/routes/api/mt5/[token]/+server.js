@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { env } from '$env/dynamic/private';
-import { timingSafeEqual } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { supabaseServer } from '$lib/server/supabase.js';
 
 const MAX_BODY_SIZE = 64 * 1024;
@@ -319,6 +319,53 @@ function validarEvento(payload) {
 }
 
 export async function POST({ request, params }) {
+	const requestId = randomUUID();
+	const requestStartedAt = Date.now();
+	let requestMarket = 'unknown';
+
+	/**
+	 * @param {Parameters<typeof supabaseServer.rpc>[0]} nombre
+	 * @param {Parameters<typeof supabaseServer.rpc>[1]} parametros
+	 */
+	const medirRpc = async (nombre, parametros) => {
+		const inicio = Date.now();
+
+		console.info('[MT5][TRACE] RPC inicio:', {
+			request_id: requestId,
+			market: requestMarket,
+			rpc: nombre
+		});
+
+		try {
+			const resultado = await supabaseServer.rpc(nombre, parametros);
+
+			console.info('[MT5][TRACE] RPC fin:', {
+				request_id: requestId,
+				market: requestMarket,
+				rpc: nombre,
+				duration_ms: Date.now() - inicio,
+				error: resultado?.error
+					? {
+						message: resultado.error.message,
+						code: resultado.error.code
+					}
+					: null
+			});
+
+			return resultado;
+		} catch (error) {
+			console.error('[MT5][TRACE] RPC excepción:', {
+				request_id: requestId,
+				market: requestMarket,
+				rpc: nombre,
+				duration_ms: Date.now() - inicio,
+				error: error instanceof Error ? error.message : String(error)
+			});
+
+			throw error;
+		}
+	};
+
 	try {
 		const expectedToken = env.MT5_WEBHOOK_TOKEN;
 		const ownerId = env.TRADING_SIGNAL_OWNER_ID;
@@ -445,10 +492,21 @@ export async function POST({ request, params }) {
 			);
 		}
 
+		requestMarket = payload.market;
+
+		console.info('[MT5][TRACE] Snapshot recibido:', {
+			request_id: requestId,
+			market: payload.market,
+			bar_time_ms: payload.bar_time_ms,
+			timestamp: new Date().toISOString()
+		});
+
 		const sourceKey = `${payload.market}:${payload.bar_time_ms}`;
 
 		let lote = null;
 		let snapshotDuplicado = false;
+
+		const inicioInsertSnapshot = Date.now();
 
 		const { data: loteNuevo, error: loteError } = await supabaseServer
 			.from('trading_lotes')
@@ -465,6 +523,14 @@ export async function POST({ request, params }) {
 			})
 			.select('id')
 			.single();
+
+		console.info('[MT5][TRACE] Inserción snapshot finalizada:', {
+			request_id: requestId,
+			market: payload.market,
+			bar_time_ms: payload.bar_time_ms,
+			duration_ms: Date.now() - inicioInsertSnapshot,
+			error_code: loteError?.code ?? null
+		});
 
 		if (loteError) {
 			// Un reintento de la misma vela puede chocar con el índice único.
@@ -513,7 +579,7 @@ export async function POST({ request, params }) {
 		// Los niveles se refrescan con M1 completa, independientemente del ATR.
 		if (payload.timeframes?.M1?.complete === true) {
 			const { data: nivelesData, error: nivelesError } =
-				await supabaseServer.rpc(
+				await medirRpc(
 					'refrescar_trading_niveles_ciclo',
 					{
 						p_owner_id: ownerId,
@@ -540,7 +606,7 @@ export async function POST({ request, params }) {
 
 			// Las evaluaciones tradicionales y V2 requieren ATR M5 válido.
 			if (payload.atr_m5?.valid === true) {
-				const { data, error } = await supabaseServer.rpc(
+				const { data, error } = await medirRpc(
 					'actualizar_tradingzone_automatico',
 				{
 					p_owner_id: ownerId,
@@ -580,7 +646,7 @@ export async function POST({ request, params }) {
 			// Detector estructural V2: no modifica señales ni entradas.
 			try {
 				const { data: dataV2, error: errorV2 } =
-					await supabaseServer.rpc(
+					await medirRpc(
 						'procesar_tradingzone_estructura_v2',
 						{
 							p_owner_id: ownerId,
@@ -634,7 +700,7 @@ export async function POST({ request, params }) {
 				}
 
 				try {
-					const { data, error } = await supabaseServer.rpc(
+					const { data, error } = await medirRpc(
 						'procesar_tradingzone_estructura_v2_mt',
 						{
 							p_owner_id: ownerId,
@@ -677,6 +743,15 @@ export async function POST({ request, params }) {
 		}
 
 		if (etapasPendientes.length > 0) {
+			console.warn('[MT5][TRACE] Respuesta final:', {
+				request_id: requestId,
+				market: payload.market,
+				bar_time_ms: payload.bar_time_ms,
+				http_status: 503,
+				duration_ms: Date.now() - requestStartedAt,
+				pending_stages: etapasPendientes
+			});
+
 			return json(
 				{
 					success: false,
@@ -691,6 +766,15 @@ export async function POST({ request, params }) {
 			);
 		}
 
+		console.info('[MT5][TRACE] Respuesta final:', {
+			request_id: requestId,
+			market: payload.market,
+			bar_time_ms: payload.bar_time_ms,
+			http_status: 200,
+			duplicate: snapshotDuplicado,
+			duration_ms: Date.now() - requestStartedAt
+		});
+
 		return json({
 			success: true,
 			duplicate: snapshotDuplicado,
@@ -704,6 +788,13 @@ export async function POST({ request, params }) {
 		});
 
 	} catch (error) {
+		console.error('[MT5][TRACE] Error inesperado:', {
+			request_id: requestId,
+			market: requestMarket,
+			duration_ms: Date.now() - requestStartedAt,
+			error: error instanceof Error ? error.message : String(error)
+		});
+
 		console.error('MT5: error inesperado:', error);
 
 		return json(
