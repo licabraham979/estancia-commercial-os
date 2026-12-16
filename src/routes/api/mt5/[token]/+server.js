@@ -551,6 +551,16 @@ export async function POST({ request, params }) {
 			} else {
 				tradingZone = data;
 
+				if (data?.motivo === 'ACTUALIZACION_EN_CURSO') {
+					console.warn('[MT5] TradingZone bloqueado por concurrencia:', {
+						market: payload.market,
+						bar_time_ms: payload.bar_time_ms,
+						motivo: data.motivo,
+						actualizada: data.actualizada,
+						duplicate: snapshotDuplicado
+					});
+				}
+
 				const actualizacionAceptada =
 					data?.actualizada === true ||
 					data?.motivo === 'VELA_YA_EVALUADA';
