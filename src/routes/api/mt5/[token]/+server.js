@@ -666,12 +666,13 @@ export async function POST({ request, params }) {
 								);
 							} else if (evaluacionM5) {
 								const { data: estadoCola, error: estadoColaError } =
-									await supabaseServer
-										.from('tradingzone_cola_pendientes')
-										.select('estado,requested_bar_time_ms,processed_bar_time_ms,claimed_bar_time_ms,motivos_pendientes,motivos_reclamados')
-										.eq('owner_id', ownerId)
-										.eq('mercado', payload.market)
-										.maybeSingle();
+									await medirRpc(
+										'consultar_estado_tradingzone_pendiente',
+										{
+											p_owner_id: ownerId,
+											p_mercado: payload.market
+										}
+									);
 
 								if (estadoColaError) {
 									console.error('[MT5] No se pudo consultar el estado de la cola auxiliar:', estadoColaError);
