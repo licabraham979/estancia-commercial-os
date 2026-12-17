@@ -641,6 +641,112 @@ export async function POST({ request, params }) {
 				if (!actualizacionAceptada) {
 					etapasPendientes.push('tradingzone');
 				}
+
+				// Solicitud auxiliar: opiniones sobre la vela M5 exacta de MT5.
+				// No bloquea ni modifica el procesamiento principal.
+				if (actualizacionAceptada) {
+					const m5 = payload.timeframes?.M5;
+
+					if (m5?.complete === true && esTiempo(m5.bar_time_ms)) {
+						try {
+							const { data: evaluacionM5, error: consultaM5Error } =
+								await supabaseServer
+									.from('tradingzone_evaluaciones')
+									.select('bar_time_ms')
+									.eq('owner_id', ownerId)
+									.eq('mercado', payload.market)
+									.eq('timeframe', 'M5')
+									.eq('bar_time_ms', m5.bar_time_ms)
+									.maybeSingle();
+
+							if (consultaM5Error) {
+								console.error(
+									'[MT5] No se pudo verificar la evaluación M5 auxiliar:',
+									consultaM5Error
+								);
+							} else if (evaluacionM5) {
+								const { data: estadoCola, error: estadoColaError } =
+									await supabaseServer
+										.from('tradingzone_cola_pendientes')
+										.select('estado,requested_bar_time_ms,processed_bar_time_ms,claimed_bar_time_ms,motivos_pendientes,motivos_reclamados')
+										.eq('owner_id', ownerId)
+										.eq('mercado', payload.market)
+										.maybeSingle();
+
+								if (estadoColaError) {
+									console.error('[MT5] No se pudo consultar el estado de la cola auxiliar:', estadoColaError);
+									throw estadoColaError;
+								}
+								const barSolicitada = Number(m5.bar_time_ms);
+								const barProcesada = Number(estadoCola?.processed_bar_time_ms || 0);
+								const barSolicitadaCola = Number(estadoCola?.requested_bar_time_ms || 0);
+								const barReclamada = Number(estadoCola?.claimed_bar_time_ms || 0);
+								const pendientes = estadoCola?.motivos_pendientes || [];
+								const reclamados = estadoCola?.motivos_reclamados || [];
+								const motivoAuxiliar = 'ACTUALIZACION_OPINIONES';
+
+								const yaCompletada =
+									estadoCola?.estado === 'COMPLETED' &&
+									barProcesada >= barSolicitada;
+
+								const yaPendiente =
+									estadoCola?.estado === 'PENDING' &&
+									barSolicitadaCola >= barSolicitada &&
+									pendientes.includes(motivoAuxiliar);
+
+								const yaEnProceso =
+									estadoCola?.estado === 'PROCESSING' && (
+										(barReclamada >= barSolicitada && reclamados.includes(motivoAuxiliar)) ||
+										(barSolicitadaCola >= barSolicitada && pendientes.includes(motivoAuxiliar))
+									);
+
+								if (yaCompletada || yaPendiente || yaEnProceso) {
+									console.info('[MT5] Solicitud auxiliar omitida: vela ya cubierta por la cola.', {
+										market: payload.market,
+										m5_bar_time_ms: barSolicitada,
+										estado: estadoCola?.estado,
+										processed_bar_time_ms: barProcesada,
+										requested_bar_time_ms: barSolicitadaCola
+									});
+								} else {
+									const { data: solicitudAuxiliar, error: auxiliarError } =
+										await medirRpc(
+											'registrar_tradingzone_pendiente',
+											{
+												p_owner_id: ownerId,
+												p_mercado: payload.market,
+												p_bar_time_ms: m5.bar_time_ms,
+												p_motivo: motivoAuxiliar
+											}
+										);
+
+									if (auxiliarError) {
+										console.error('[MT5] Error registrando opiniones auxiliares:', auxiliarError);
+									} else {
+										console.info('[MT5] Solicitud auxiliar registrada:', {
+											market: payload.market,
+											m5_bar_time_ms: m5.bar_time_ms,
+											solicitud: solicitudAuxiliar
+										});
+									}
+								}
+							} else {
+								console.warn(
+									'[MT5] No existe evaluación M5 exacta; se omite solicitud auxiliar:',
+									{
+										market: payload.market,
+										m5_bar_time_ms: m5.bar_time_ms
+									}
+								);
+							}
+						} catch (errorAuxiliar) {
+							console.error(
+								'[MT5] Excepción registrando opiniones auxiliares:',
+								errorAuxiliar
+							);
+						}
+					}
+				}
 			}
 
 			// Detector estructural V2: no modifica señales ni entradas.

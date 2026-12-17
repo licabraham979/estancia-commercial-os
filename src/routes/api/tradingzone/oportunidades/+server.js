@@ -63,6 +63,11 @@ export async function GET({ request }) {
                 last_event_at,
                 last_evaluated_at,
                 last_bar_time_ms,
+                opinion_auxiliar,
+                detalle_auxiliar,
+                contexto_auxiliar,
+                last_bar_time_ms_auxiliar,
+                last_evaluated_at_auxiliar,
                 estado_evento,
                 created_at,
                 updated_at

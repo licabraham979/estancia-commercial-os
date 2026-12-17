@@ -1197,6 +1197,7 @@
 			<div class="autonomous-grid">
 				{#each oportunidadesAutonomas.filter((o) => (mostrarAuditoriaTradingZone || ['ACTIVE', 'CONFIRMED'].includes(o.estado)) && (mostrarOcultasTradingZone ? oportunidadesOcultas.includes(o.id) : !oportunidadesOcultas.includes(o.id))) as oportunidad (oportunidad.id)}
 					{@const contextoTZ = oportunidad.contexto || {}}
+					{@const contextoAuxiliarTZ = oportunidad.contexto_auxiliar || {}}
 					<article class="autonomous-card">
 						<div class="autonomous-card-top">
 							{#if !mostrarOcultasTradingZone}
@@ -1220,6 +1221,39 @@
 
 						<div class="autonomous-opinion">
 							Opinión de TradingZone: <strong>{oportunidad.opinion || 'ESPERAR'}</strong>
+						</div>
+
+						<div class="autonomous-auxiliary">
+							<div class="autonomous-auxiliary-heading">
+								<strong>Opinión auxiliar</strong>
+								<span>Evaluación independiente</span>
+							</div>
+
+							{#if oportunidad.opinion_auxiliar || oportunidad.detalle_auxiliar || oportunidad.last_evaluated_at_auxiliar}
+								<div class="autonomous-auxiliary-opinion">
+									{ oportunidad.opinion_auxiliar || 'EVALUACIÓN SIN OPINIÓN' }
+								</div>
+
+								{#if oportunidad.detalle_auxiliar}
+									<p>{typeof oportunidad.detalle_auxiliar === 'string' ? oportunidad.detalle_auxiliar : JSON.stringify(oportunidad.detalle_auxiliar)}</p>
+								{/if}
+
+								{#if Object.keys(contextoAuxiliarTZ).length > 0}
+									<details>
+										<summary>Ver contexto de la evaluación auxiliar</summary>
+										<pre>{JSON.stringify(contextoAuxiliarTZ, null, 2)}</pre>
+									</details>
+								{/if}
+
+								<div class="autonomous-auxiliary-time">
+									Última evaluación auxiliar:
+									{oportunidad.last_evaluated_at_auxiliar
+										? new Date(oportunidad.last_evaluated_at_auxiliar).toLocaleString()
+										: 'Fecha no disponible'}
+								</div>
+							{:else}
+								<p class="autonomous-auxiliary-pending">Pendiente de primera evaluación auxiliar.</p>
+							{/if}
 						</div>
 
 						<div class="autonomous-trends">
@@ -2715,6 +2749,60 @@
 		margin-top: 14px;
 		font-size: 0.85rem;
 		color: var(--text-secondary, #aab4c3);
+	}
+
+	.autonomous-auxiliary {
+		margin-top: 12px;
+		padding: 12px;
+		border: 1px solid var(--border-color, #303746);
+		border-radius: 9px;
+		background: var(--card-secondary, rgba(100, 116, 139, 0.06));
+		color: var(--text-primary);
+	}
+
+	.autonomous-auxiliary-heading {
+		display: flex;
+		justify-content: space-between;
+		gap: 8px;
+		flex-wrap: wrap;
+		font-size: 0.82rem;
+	}
+
+	.autonomous-auxiliary-heading span,
+	.autonomous-auxiliary-time {
+		font-size: 0.75rem;
+		color: var(--text-secondary, #aab4c3);
+	}
+
+	.autonomous-auxiliary-opinion {
+		margin-top: 8px;
+		font-weight: 700;
+	}
+
+	.autonomous-auxiliary p {
+		margin: 8px 0 0;
+		font-size: 0.82rem;
+	}
+
+	.autonomous-auxiliary-pending {
+		color: var(--text-secondary, #aab4c3);
+	}
+
+	.autonomous-auxiliary details {
+		margin-top: 8px;
+		font-size: 0.8rem;
+	}
+
+	.autonomous-auxiliary pre {
+		max-width: 100%;
+		overflow-x: auto;
+		white-space: pre-wrap;
+		word-break: break-word;
+		font-size: 0.75rem;
+	}
+
+	.autonomous-auxiliary-time {
+		margin-top: 8px;
 	}
 
 	.autonomous-structure {
