@@ -741,7 +741,9 @@
 			ENTRY_SETUP_CONFIRMED: 'Entrada confirmada',
 			ENTRY_SETUP_CANCELLED: 'Oportunidad cancelada',
 			ENTRY_SETUP_EXPIRED: 'Oportunidad expirada',
-			ENTRY_SETUP_MAX_MOVE: 'Movimiento máximo alcanzado'
+			ENTRY_SETUP_MAX_MOVE: 'Movimiento máximo alcanzado',
+			ORIGINAL_D1_ENTRY_SIGNAL: 'Señal ORIGINAL D1',
+			ORIGINAL_D1_CROSS_ALERT: 'Cruce contrario ORIGINAL D1'
 		};
 		const clave = tipo || '';
 		return nombres[clave] || String(tipo || 'Evento recibido').replaceAll('_', ' ');
@@ -1519,14 +1521,16 @@
 					{:else if eventos.length > 0}
 						<div class="event-list">
 							{#each eventos as evento (evento.id)}
-								{@const lecturaTZ = evaluarTradingZone(evento)}
-								{@const estrategia = evaluarEstrategiaIntradia(evento)}
-								{@const rumboAutonomo = evaluarRumboAutonomo(evento.market)}
-								{@const continuidadEvento = snapshots.find((item) => item.market === evento.market)?.snapshot?.continuidad?.M1}
+								{@const esOriginalD1 = evento.raw_event?.engine === 'ORIGINAL_D1'}
+								{@const datosD1 = esOriginalD1 ? evento.raw_event : null}
+								{@const contextoD1 = datosD1?.context?.D1 || null}
+								{@const continuidadEvento = esOriginalD1 ? null : snapshots.find((item) => item.market === evento.market)?.snapshot?.continuidad?.M1}
 								{@const precioEvento = Number(evento.event_price)}
-								{@const stopEvento = continuidadEvento?.atr14 > 0 && precioEvento > 0
-									? precioEvento + (evento.side === 'BUY' ? -1 : 1) * continuidadEvento.atr14 * 1.6
-									: null}
+								{@const stopEvento = esOriginalD1
+									? datosD1?.stop_loss ?? null
+									: continuidadEvento?.atr14 > 0 && precioEvento > 0
+										? precioEvento + (evento.side === 'BUY' ? -1 : 1) * continuidadEvento.atr14 * 1.6
+										: null}
 								<div class="event-row">
 									<input
 										class="row-check"
@@ -1539,6 +1543,35 @@
 									<div class="event-main">
 										<strong>{nombreEvento(evento.event_type)}</strong>
 										<span>{evento.market} · {evento.side || '—'} · {evento.route || '—'}</span>
+										{#if esOriginalD1}
+											<div class="context-reading event-context-reading">
+											<details class="reading-collapse">
+												<summary class="reading-group mixed">
+													<strong>{evento.event_type === 'ORIGINAL_D1_ENTRY_SIGNAL' ? 'Estrategia ORIGINAL D1 · Entrada detectada' : 'Estrategia ORIGINAL D1 · Cruce contrario'}</strong>
+												</summary>
+												<div class="reading-hidden-content">
+													{#if contextoD1}
+														<span>Cierre D1: {formato(contextoD1.close, 2)}</span>
+													<span>EMA 9: {formato(contextoD1.ema9, 2)} · EMA 20: {formato(contextoD1.ema20, 2)}</span>
+													<span>EMA 200: {formato(contextoD1.ema200, 2)}</span>
+													<span>ATR 14: {formato(datosD1.atr14, 2)} · Multiplicador: {formato(datosD1.atr_multiplier, 1)}</span>
+													{#if datosD1.stop_loss != null}
+														<span>Stop loss inicial fijo: {formato(datosD1.stop_loss, 2)}</span>
+														<span>Distancia al stop: {formato(Math.abs(precioEvento - Number(datosD1.stop_loss)), 2)}</span>
+													{:else}
+														<span>Alerta de contexto: cruce contrario. No genera un stop nuevo ni cierra la operación.</span>
+													{/if}
+												{:else}
+													<span>El evento no contiene contexto D1 completo.</span>
+												{/if}
+												<small class="reading-note">Estrategia independiente basada en vela D1 cerrada. El stop inicial permanece fijo; las alertas no ejecutan operaciones ni cierran posiciones.</small>
+												</div>
+											</details>
+										</div>
+										{:else}
+											{@const lecturaTZ = evaluarTradingZone(evento)}
+											{@const estrategia = evaluarEstrategiaIntradia(evento)}
+											{@const rumboAutonomo = evaluarRumboAutonomo(evento.market)}
 										{#if evento.event_type === 'ENTRY_SETUP_STARTED' || evento.event_type === 'ENTRY_SETUP_CONFIRMED'}
 											{@const lecturaEvento = analizarEvento(evento)}
 											<div class="context-reading event-context-reading">
@@ -1705,15 +1738,16 @@
 											</div>
 							</details>
 										</div>
+										{/if}
 									</div>
 									<div class="event-detail">
 										<strong>{formato(evento.event_price, 2)}</strong>
 										<small>{fecha(evento.event_time_ms)}</small>
 										{#if stopEvento != null}
-											<small>STOP ATR 1.6: <strong>{formato(stopEvento, 2)}</strong></small>
+											<small>{esOriginalD1 ? 'STOP FIJO ORIGINAL D1:' : 'STOP ATR 1.6:'} <strong>{formato(stopEvento, 2)}</strong></small>
 											<small>Distancia: {formato(Math.abs(precioEvento - stopEvento), 2)}</small>
 										{:else}
-											<small>STOP ATR: sin datos</small>
+											<small>{esOriginalD1 ? 'SIN STOP · ALERTA DE CONTEXTO' : 'STOP ATR: sin datos'}</small>
 										{/if}
 									</div>
 									{#if evento.event_type === 'ENTRY_SETUP_STARTED' || evento.event_type === 'ENTRY_SETUP_CONFIRMED'}
