@@ -318,6 +318,130 @@ function validarEvento(payload) {
 	}
 }
 
+
+/** @param {unknown} payload */
+function validarEventoOriginalD1(payload) {
+	if (!esObjeto(payload)) {
+		throw new Error('Formato de evento D1 inválido.');
+	}
+
+	if (
+		payload.source !== 'estancia_mt5' ||
+		payload.message_type !== 'event' ||
+		payload.schema_version !== 1 ||
+		payload.engine !== 'ORIGINAL_D1' ||
+		payload.strategy_id !== 'EMA_9_20_200_ATR_D1'
+	) {
+		throw new Error('Origen, motor, estrategia o versión D1 inválidos.');
+	}
+
+	if (typeof payload.market !== 'string' || !ALLOWED_MARKETS.includes(payload.market)) {
+		throw new Error('Mercado D1 no autorizado.');
+	}
+
+	if (
+		typeof payload.tv_symbol !== 'string' ||
+		payload.tv_symbol.length < 1 ||
+		payload.tv_symbol.length > 100
+	) {
+		throw new Error('Símbolo D1 inválido.');
+	}
+
+	for (const field of ['event_id', 'setup_id']) {
+		if (
+			typeof payload[field] !== 'string' ||
+			payload[field].length < 1 ||
+			payload[field].length > 200
+		) {
+			throw new Error(`Identificador D1 ${field} inválido.`);
+		}
+	}
+
+	const isEntry = payload.event_type === 'ORIGINAL_D1_ENTRY_SIGNAL';
+	const isContext = payload.event_type === 'ORIGINAL_D1_CROSS_ALERT';
+
+	if (
+		(!isEntry && !isContext) ||
+		payload.category !== (isEntry ? 'ENTRY' : 'CONTEXT')
+	) {
+		throw new Error('Tipo o categoría del evento D1 inválidos.');
+	}
+
+	if (
+		typeof payload.side !== 'string' ||
+		!['BUY', 'SELL'].includes(payload.side)
+	) {
+		throw new Error('Dirección del evento D1 inválida.');
+	}
+
+	if (
+		payload.route !== null ||
+		payload.timing !== 'D1_CLOSE' ||
+		payload.chart_timeframe !== 'D1'
+	) {
+		throw new Error('Ruta o temporalidad del evento D1 inválidas.');
+	}
+
+	if (
+		typeof payload.reason !== 'string' ||
+		payload.reason !== 'D1_CLOSED_EMA9_EMA20_CROSS'
+	) {
+		throw new Error('Motivo del evento D1 inválido.');
+	}
+
+	if (
+		!esTiempo(payload.event_time_ms) ||
+		!esNumero(payload.event_price) ||
+		payload.event_price <= 0 ||
+		!esNumero(payload.reference_price) ||
+		payload.reference_price !== payload.event_price ||
+		payload.confirmation_price !== null
+	) {
+		throw new Error('Precio u hora del evento D1 inválidos.');
+	}
+
+	if (
+		!esNumero(payload.atr14) ||
+		payload.atr14 <= 0 ||
+		payload.atr_multiplier !== 1.6 ||
+		payload.stop_fixed !== true
+	) {
+		throw new Error('Parámetros ATR o stop fijo D1 inválidos.');
+	}
+
+	if (isEntry) {
+		if (
+			!esNumero(payload.stop_loss) ||
+			payload.stop_loss <= 0 ||
+			(payload.side === 'BUY' && payload.stop_loss >= payload.event_price) ||
+			(payload.side === 'SELL' && payload.stop_loss <= payload.event_price)
+		) {
+			throw new Error('Stop loss de entrada D1 inválido.');
+		}
+	} else if (payload.stop_loss !== null) {
+		throw new Error('La alerta de contexto D1 no debe tener stop loss.');
+	}
+
+	if (!esObjeto(payload.context) || !esObjeto(payload.context.D1)) {
+		throw new Error('Falta el contexto D1.');
+	}
+
+	const d1 = payload.context.D1;
+
+	for (const field of ['close', 'ema9', 'ema20', 'ema200', 'atr14']) {
+		if (!esNumero(d1[field]) || d1[field] <= 0) {
+			throw new Error(`Valor ${field} inválido en contexto D1.`);
+		}
+	}
+
+	if (
+		d1.close !== payload.event_price ||
+		d1.atr14 !== payload.atr14
+	) {
+		throw new Error('El contexto D1 no coincide con los valores del evento.');
+	}
+}
+
 export async function POST({ request, params }) {
 	const requestId = randomUUID();
 	const requestStartedAt = Date.now();
@@ -418,7 +542,11 @@ export async function POST({ request, params }) {
 
 		if (esObjeto(payload) && payload.message_type === 'event') {
 			try {
-				validarEvento(payload);
+				if (payload.engine === 'ORIGINAL_D1') {
+					validarEventoOriginalD1(payload);
+				} else {
+					validarEvento(payload);
+				}
 			} catch (error) {
 				return json(
 					{
@@ -647,7 +775,7 @@ export async function POST({ request, params }) {
 				if (actualizacionAceptada) {
 					const m5 = payload.timeframes?.M5;
 
-					if (m5?.complete === true && esTiempo(m5.bar_time_ms)) {
+					if (m5?.complete === true && esTiempo(payload.bar_time_ms)) {
 						try {
 							const { data: evaluacionM5, error: consultaM5Error } =
 								await supabaseServer
@@ -656,7 +784,7 @@ export async function POST({ request, params }) {
 									.eq('owner_id', ownerId)
 									.eq('mercado', payload.market)
 									.eq('timeframe', 'M5')
-									.eq('bar_time_ms', m5.bar_time_ms)
+									.eq('bar_time_ms', payload.bar_time_ms)
 									.maybeSingle();
 
 							if (consultaM5Error) {
@@ -678,7 +806,7 @@ export async function POST({ request, params }) {
 									console.error('[MT5] No se pudo consultar el estado de la cola auxiliar:', estadoColaError);
 									throw estadoColaError;
 								}
-								const barSolicitada = Number(m5.bar_time_ms);
+								const barSolicitada = Number(payload.bar_time_ms);
 								const barProcesada = Number(estadoCola?.processed_bar_time_ms || 0);
 								const barSolicitadaCola = Number(estadoCola?.requested_bar_time_ms || 0);
 								const barReclamada = Number(estadoCola?.claimed_bar_time_ms || 0);
@@ -716,7 +844,7 @@ export async function POST({ request, params }) {
 											{
 												p_owner_id: ownerId,
 												p_mercado: payload.market,
-												p_bar_time_ms: m5.bar_time_ms,
+												p_bar_time_ms: payload.bar_time_ms,
 												p_motivo: motivoAuxiliar
 											}
 										);
@@ -726,7 +854,7 @@ export async function POST({ request, params }) {
 									} else {
 										console.info('[MT5] Solicitud auxiliar registrada:', {
 											market: payload.market,
-											m5_bar_time_ms: m5.bar_time_ms,
+											evaluation_bar_time_ms: payload.bar_time_ms,
 											solicitud: solicitudAuxiliar
 										});
 									}
@@ -736,7 +864,7 @@ export async function POST({ request, params }) {
 									'[MT5] No existe evaluación M5 exacta; se omite solicitud auxiliar:',
 									{
 										market: payload.market,
-										m5_bar_time_ms: m5.bar_time_ms
+										evaluation_bar_time_ms: payload.bar_time_ms
 									}
 								);
 							}
