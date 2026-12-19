@@ -55,9 +55,50 @@ export async function GET({ request }) {
 		if (confirmadasError) throw confirmadasError;
 		if (operacionesError) throw operacionesError;
 
-		// Recuperar snapshots históricos del mismo instante de cada evento.
+		// Consultar todas las oportunidades pendientes sin el límite del historial.
+		const eventosVinculados = new Set(
+			(operaciones || [])
+				.map((operacion) => operacion.evento_id)
+				.filter(Boolean)
+		);
+
+		const oportunidadesPendientes = [];
+		const tamanoPagina = 500;
+		let desde = 0;
+
+		while (true) {
+			const { data: pagina, error: oportunidadesError } = await supabaseServer
+				.from('trading_eventos')
+				.select(
+					'id, event_id, category, market, tv_symbol, event_type, side, route, timing, event_price, reference_price, confirmation_price, atr_ratio, event_time_ms, chart_timeframe, received_at, raw_event'
+				)
+				.eq('owner_id', ownerId)
+				.in('event_type', ['ENTRY_SETUP_STARTED', 'ENTRY_SETUP_CONFIRMED'])
+				.order('event_time_ms', { ascending: false })
+				.range(desde, desde + tamanoPagina - 1);
+
+			if (oportunidadesError) throw oportunidadesError;
+
+			const paginaPendiente = (pagina || []).filter(
+				(evento) => !eventosVinculados.has(evento.id)
+			);
+
+			oportunidadesPendientes.push(...paginaPendiente);
+
+			if (!pagina || pagina.length < tamanoPagina) break;
+			desde += tamanoPagina;
+		}
+
+		// Recuperar snapshots de registros y oportunidades.
+		const eventosParaEnriquecer = [
+			...new Map(
+				[...(eventos || []), ...oportunidadesPendientes]
+					.map((evento) => [evento.id, evento])
+			).values()
+		];
+
 		const sourceKeys = [...new Set(
-			(eventos || []).map((evento) =>
+			eventosParaEnriquecer.map((evento) =>
 				`${evento.market}:${evento.event_time_ms}`
 			)
 		)];
@@ -83,13 +124,8 @@ export async function GET({ request }) {
 			);
 		}
 
-		const eventosVinculados = new Set(
-			(operaciones || [])
-				.map((operacion) => operacion.evento_id)
-				.filter(Boolean)
-		);
-
-		const eventosEnriquecidos = (eventos || []).map((evento) => {
+		/** @param {any} evento */
+		const enriquecerEvento = (evento) => {
 			const clave = `${evento.market}:${evento.event_time_ms}`;
 			const snapshot = snapshotsPorClave[clave];
 			const timeframes = snapshot?.timeframes || {};
@@ -109,7 +145,10 @@ export async function GET({ request }) {
 					D1: timeframeValido(timeframes.D1) ? timeframes.D1 : null
 				}
 			};
-		});
+		};
+
+		const eventosEnriquecidos = (eventos || []).map(enriquecerEvento);
+		const oportunidadesEnriquecidas = oportunidadesPendientes.map(enriquecerEvento);
 
 		const resultadoAcumulado = (operaciones || [])
 			.filter((operacion) =>
@@ -121,6 +160,7 @@ export async function GET({ request }) {
 		return json({
 			success: true,
 			eventos: eventosEnriquecidos,
+			oportunidades: oportunidadesEnriquecidas,
 			resumen: {
 				eventos_registrados: totalEventos || 0,
 				entradas_confirmadas: entradasConfirmadas || 0,

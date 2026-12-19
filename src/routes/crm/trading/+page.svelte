@@ -18,6 +18,8 @@
 	/** @type {Array<any>} */
 	let eventos = $state([]);
 	/** @type {Array<any>} */
+	let oportunidades = $state([]);
+	/** @type {Array<any>} */
 	let evaluacionesTradingZone = $state([]);
 	let errorTradingZone = $state('');
 	/** @type {Array<any>} */
@@ -65,7 +67,7 @@
 		seleccionOportunidadesTradingZone = [];
 	}
 
-	let pestanaTrading = $state('registros');
+	let pestanaTrading = $state('oportunidades');
 
 
 	let snapshotActual = $derived(
@@ -210,6 +212,7 @@
 				throw new Error(resultado.error || 'No se pudieron cargar los eventos MT5.');
 			}
 			eventos = resultado.eventos || [];
+			oportunidades = resultado.oportunidades || [];
 			const idsDisponibles = new Set(eventos.filter((evento) => !evento.operacion_vinculada).map((evento) => evento.id));
 			seleccionEventos = seleccionEventos.filter((id) => idsDisponibles.has(id));
 			resumenEventos = resultado.resumen || resumenEventos;
@@ -1467,6 +1470,16 @@
 	<section class="records-section">
 		<div class="trading-tabs" role="tablist" aria-label="Gestión de trading">
 			<button
+				class:active={pestanaTrading === 'oportunidades'}
+				class="trading-tab"
+				role="tab"
+				aria-selected={pestanaTrading === 'oportunidades'}
+				on:click={() => pestanaTrading = 'oportunidades'}
+			>
+				Oportunidades
+				<span>{oportunidades.length}</span>
+			</button>
+			<button
 				class:active={pestanaTrading === 'registros'}
 				class="trading-tab"
 				role="tab"
@@ -1488,14 +1501,17 @@
 			</button>
 		</div>
 
-		{#if pestanaTrading === 'registros'}
+		{#if pestanaTrading === 'registros' || pestanaTrading === 'oportunidades'}
 			<div class="tab-content">
 				<div class="panel">
 					<div class="panel-heading">
 						<div>
-							<h2>Actividad reciente</h2>
-							<p>Últimas transiciones recibidas y guardadas desde MT5.</p>
+							<h2>{pestanaTrading === 'oportunidades' ? 'Oportunidades pendientes' : 'Actividad reciente'}</h2>
+							<p>{pestanaTrading === 'oportunidades'
+								? 'Entradas detectadas por MT5 que todavía no has tomado.'
+								: 'Últimas transiciones recibidas y guardadas desde MT5.'}</p>
 						</div>
+						{#if pestanaTrading === 'registros'}
 						<div class="panel-actions">
 							<button class="secondary-button" on:click={seleccionarEventosDisponibles}>
 								{#if eventos.filter((evento) => !evento.operacion_vinculada).length > 0 && eventos.filter((evento) => !evento.operacion_vinculada).every((evento) => seleccionEventos.includes(evento.id))}
@@ -1511,17 +1527,20 @@
 							{/if}
 							<span class="panel-icon">◷</span>
 						</div>
+						{:else}
+							<span class="panel-icon">◎</span>
+						{/if}
 					</div>
 
 					{#if errorEventos}
 						<div class="mt5-message error">{errorEventos}</div>
 					{:else if mensajeEventos}
 						<div class="mt5-message success">{mensajeEventos}</div>
-					{:else if cargandoEventos && eventos.length === 0}
-						<div class="empty-state"><strong>Cargando historial MT5…</strong></div>
-					{:else if eventos.length > 0}
+					{:else if cargandoEventos && (pestanaTrading === 'oportunidades' ? oportunidades.length : eventos.length) === 0}
+						<div class="empty-state"><strong>{pestanaTrading === 'oportunidades' ? 'Buscando oportunidades pendientes…' : 'Cargando historial MT5…'}</strong></div>
+					{:else if (pestanaTrading === 'oportunidades' ? oportunidades : eventos).length > 0}
 						<div class="event-list">
-							{#each eventos as evento (evento.id)}
+							{#each (pestanaTrading === 'oportunidades' ? oportunidades : eventos) as evento (evento.id)}
 								{@const esOriginalD1 = evento.raw_event?.engine === 'ORIGINAL_D1'}
 								{@const esPruebaEA = evento.event_type === 'EA_CONNECTION_TEST'}
 								{@const datosD1 = esOriginalD1 ? evento.raw_event : null}
@@ -1784,8 +1803,10 @@
 					{:else}
 						<div class="empty-state">
 							<div class="empty-icon">⌁</div>
-							<strong>Sin eventos registrados todavía</strong>
-							<p>Cuando el EA detecte una transición de oportunidad, aparecerá aquí.</p>
+							<strong>{pestanaTrading === 'oportunidades' ? 'No hay oportunidades pendientes' : 'Sin eventos registrados todavía'}</strong>
+							<p>{pestanaTrading === 'oportunidades'
+								? 'Cuando MT5 detecte una nueva entrada, aparecerá aquí.'
+								: 'Cuando el EA registre una transición, aparecerá aquí.'}</p>
 						</div>
 					{/if}
 				</div>
