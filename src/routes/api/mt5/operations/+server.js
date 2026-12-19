@@ -97,8 +97,17 @@ export async function POST({ request }) {
             if (eventoError) throw eventoError;
             if (!evento) return json({ error: 'No se encontró el evento.' }, { status: 404 });
 
-            if (!['ENTRY_SETUP_STARTED', 'ENTRY_SETUP_CONFIRMED'].includes(evento.event_type)) {
-                return json({ error: 'Este evento no representa una oportunidad de entrada.' }, { status: 400 });
+            const esEventoAnterior = ['ENTRY_SETUP_STARTED', 'ENTRY_SETUP_CONFIRMED']
+                .includes(evento.event_type);
+
+            const esOriginalD1 =
+                evento.event_type === 'ORIGINAL_D1_ENTRY_SIGNAL' &&
+                evento.raw_event?.engine === 'ORIGINAL_D1' &&
+                evento.raw_event?.strategy_id === 'EMA_9_20_200_ATR_D1' &&
+                evento.raw_event?.category === 'ENTRY';
+
+            if (!esEventoAnterior && !esOriginalD1) {
+                return json({ error: 'Este evento no representa una oportunidad de entrada válida.' }, { status: 400 });
             }
 
             if (!['BUY', 'SELL'].includes(evento.side) ||
@@ -150,6 +159,7 @@ export async function POST({ request }) {
                 tv_symbol: evento.tv_symbol,
                 side: evento.side,
                 entry_price: Number(evento.event_price),
+                stop_price: esOriginalD1 ? Number(evento.raw_event.stop_loss) : null,
                 opened_at: openedAt,
                 notes: [evento.route, evento.timing].filter(Boolean).join(' · ') || null
             };

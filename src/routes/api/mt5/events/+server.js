@@ -55,7 +55,7 @@ export async function GET({ request }) {
 		if (confirmadasError) throw confirmadasError;
 		if (operacionesError) throw operacionesError;
 
-		// Consultar todas las oportunidades pendientes sin el límite del historial.
+		// Consultar toda la actividad ORIGINAL_D1 sin el límite del historial.
 		const eventosVinculados = new Set(
 			(operaciones || [])
 				.map((operacion) => operacion.evento_id)
@@ -73,17 +73,13 @@ export async function GET({ request }) {
 					'id, event_id, category, market, tv_symbol, event_type, side, route, timing, event_price, reference_price, confirmation_price, atr_ratio, event_time_ms, chart_timeframe, received_at, raw_event'
 				)
 				.eq('owner_id', ownerId)
-				.in('event_type', ['ENTRY_SETUP_STARTED', 'ENTRY_SETUP_CONFIRMED'])
+				.in('event_type', ['ORIGINAL_D1_ENTRY_SIGNAL', 'ORIGINAL_D1_CROSS_ALERT', 'EA_CONNECTION_TEST'])
 				.order('event_time_ms', { ascending: false })
 				.range(desde, desde + tamanoPagina - 1);
 
 			if (oportunidadesError) throw oportunidadesError;
 
-			const paginaPendiente = (pagina || []).filter(
-				(evento) => !eventosVinculados.has(evento.id)
-			);
-
-			oportunidadesPendientes.push(...paginaPendiente);
+			oportunidadesPendientes.push(...(pagina || []));
 
 			if (!pagina || pagina.length < tamanoPagina) break;
 			desde += tamanoPagina;

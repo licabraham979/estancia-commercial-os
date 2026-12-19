@@ -1506,9 +1506,9 @@
 				<div class="panel">
 					<div class="panel-heading">
 						<div>
-							<h2>{pestanaTrading === 'oportunidades' ? 'Oportunidades pendientes' : 'Actividad reciente'}</h2>
+							<h2>{pestanaTrading === 'oportunidades' ? 'Actividad ORIGINAL D1' : 'Actividad reciente'}</h2>
 							<p>{pestanaTrading === 'oportunidades'
-								? 'Entradas detectadas por MT5 que todavía no has tomado.'
+								? 'Señales, alertas y pruebas del motor ORIGINAL_D1.'
 								: 'Últimas transiciones recibidas y guardadas desde MT5.'}</p>
 						</div>
 						{#if pestanaTrading === 'registros'}
@@ -1537,7 +1537,7 @@
 					{:else if mensajeEventos}
 						<div class="mt5-message success">{mensajeEventos}</div>
 					{:else if cargandoEventos && (pestanaTrading === 'oportunidades' ? oportunidades.length : eventos.length) === 0}
-						<div class="empty-state"><strong>{pestanaTrading === 'oportunidades' ? 'Buscando oportunidades pendientes…' : 'Cargando historial MT5…'}</strong></div>
+						<div class="empty-state"><strong>{pestanaTrading === 'oportunidades' ? 'Cargando actividad ORIGINAL D1…' : 'Cargando historial MT5…'}</strong></div>
 					{:else if (pestanaTrading === 'oportunidades' ? oportunidades : eventos).length > 0}
 						<div class="event-list">
 							{#each (pestanaTrading === 'oportunidades' ? oportunidades : eventos) as evento (evento.id)}
@@ -1553,14 +1553,16 @@
 										? precioEvento + (evento.side === 'BUY' ? -1 : 1) * continuidadEvento.atr14 * 1.6
 										: null}
 								<div class="event-row">
-									<input
+									{#if pestanaTrading === 'registros'}
+										<input
 										class="row-check"
 										type="checkbox"
 										checked={seleccionEventos.includes(evento.id)}
 										disabled={evento.operacion_vinculada}
 										on:change={() => alternarSeleccion(evento.id, 'evento')}
 										aria-label="Seleccionar evento"
-									/>
+										/>
+									{/if}
 									<div class="event-main">
 										<strong>{nombreEvento(evento.event_type)}</strong>
 										<span>{evento.market} · {evento.side || '—'} · {evento.route || '—'}</span>
@@ -1790,8 +1792,10 @@
 											<small>{esOriginalD1 ? 'SIN STOP · ALERTA DE CONTEXTO' : 'STOP ATR: sin datos'}</small>
 										{/if}
 									</div>
-									{#if evento.event_type === 'ENTRY_SETUP_STARTED' || evento.event_type === 'ENTRY_SETUP_CONFIRMED'}
-										{#if operaciones.some((op) => op.evento_id === evento.id)}
+									{#if evento.event_type === 'ORIGINAL_D1_ENTRY_SIGNAL' ||
+										(pestanaTrading === 'registros' &&
+											['ENTRY_SETUP_STARTED', 'ENTRY_SETUP_CONFIRMED'].includes(evento.event_type))}
+										{#if evento.operacion_vinculada || operaciones.some((op) => op.evento_id === evento.id)}
 											<span class="taken-label">Tomada</span>
 										{:else}
 											<button class="take-button" on:click={() => tomarEvento(evento)}>Tomar</button>
@@ -1803,9 +1807,9 @@
 					{:else}
 						<div class="empty-state">
 							<div class="empty-icon">⌁</div>
-							<strong>{pestanaTrading === 'oportunidades' ? 'No hay oportunidades pendientes' : 'Sin eventos registrados todavía'}</strong>
+							<strong>{pestanaTrading === 'oportunidades' ? 'Sin actividad ORIGINAL D1 todavía' : 'Sin eventos registrados todavía'}</strong>
 							<p>{pestanaTrading === 'oportunidades'
-								? 'Cuando MT5 detecte una nueva entrada, aparecerá aquí.'
+								? 'Cuando ORIGINAL_D1 envíe señales, alertas o pruebas, aparecerán aquí.'
 								: 'Cuando el EA registre una transición, aparecerá aquí.'}</p>
 						</div>
 					{/if}
@@ -1818,6 +1822,7 @@
 					<div class="mt5-message success">{mensajeOperaciones}</div>
 				{/if}
 
+				{#if pestanaTrading === 'registros'}
 				<div class="panel system-panel">
 					<div class="panel-heading">
 						<div>
@@ -1845,6 +1850,7 @@
 						</div>
 					</div>
 				</div>
+				{/if}
 			</div>
 		{:else}
 			<div class="tab-content">
