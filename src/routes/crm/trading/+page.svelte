@@ -743,7 +743,8 @@
 			ENTRY_SETUP_EXPIRED: 'Oportunidad expirada',
 			ENTRY_SETUP_MAX_MOVE: 'Movimiento máximo alcanzado',
 			ORIGINAL_D1_ENTRY_SIGNAL: 'Señal ORIGINAL D1',
-			ORIGINAL_D1_CROSS_ALERT: 'Cruce contrario ORIGINAL D1'
+			ORIGINAL_D1_CROSS_ALERT: 'Cruce contrario ORIGINAL D1',
+			EA_CONNECTION_TEST: 'Prueba diaria EA · Conexión correcta'
 		};
 		const clave = tipo || '';
 		return nombres[clave] || String(tipo || 'Evento recibido').replaceAll('_', ' ');
@@ -1522,13 +1523,14 @@
 						<div class="event-list">
 							{#each eventos as evento (evento.id)}
 								{@const esOriginalD1 = evento.raw_event?.engine === 'ORIGINAL_D1'}
+								{@const esPruebaEA = evento.event_type === 'EA_CONNECTION_TEST'}
 								{@const datosD1 = esOriginalD1 ? evento.raw_event : null}
 								{@const contextoD1 = datosD1?.context?.D1 || null}
-								{@const continuidadEvento = esOriginalD1 ? null : snapshots.find((item) => item.market === evento.market)?.snapshot?.continuidad?.M1}
+								{@const continuidadEvento = esOriginalD1 || esPruebaEA ? null : snapshots.find((item) => item.market === evento.market)?.snapshot?.continuidad?.M1}
 								{@const precioEvento = Number(evento.event_price)}
 								{@const stopEvento = esOriginalD1
 									? datosD1?.stop_loss ?? null
-									: continuidadEvento?.atr14 > 0 && precioEvento > 0
+									: !esPruebaEA && continuidadEvento?.atr14 > 0 && precioEvento > 0
 										? precioEvento + (evento.side === 'BUY' ? -1 : 1) * continuidadEvento.atr14 * 1.6
 										: null}
 								<div class="event-row">
@@ -1568,6 +1570,19 @@
 												</div>
 											</details>
 										</div>
+										{:else if esPruebaEA}
+											<div class="context-reading event-context-reading">
+												<details class="reading-collapse" open>
+													<summary class="reading-group mixed">
+														<strong>Prueba de conexión del EA · TEST</strong>
+													</summary>
+													<div class="reading-hidden-content">
+														<span>El EA envió correctamente este evento a la API y fue registrado en Supabase.</span>
+														<span>Ruta verificada: EA MT5 → WebRequest → API → Supabase → CRM.</span>
+														<small class="reading-note">Evento de diagnóstico. No representa una señal, oportunidad ni operación de trading.</small>
+													</div>
+												</details>
+											</div>
 										{:else}
 											{@const lecturaTZ = evaluarTradingZone(evento)}
 											{@const estrategia = evaluarEstrategiaIntradia(evento)}
@@ -1741,8 +1756,14 @@
 										{/if}
 									</div>
 									<div class="event-detail">
-										<strong>{formato(evento.event_price, 2)}</strong>
-										<small>{fecha(evento.event_time_ms)}</small>
+										{#if esPruebaEA}
+											<strong>OK · EA</strong>
+											<small>{fecha(evento.event_time_ms)}</small>
+											<small>Prueba de conexión</small>
+										{:else}
+											<strong>{formato(evento.event_price, 2)}</strong>
+											<small>{fecha(evento.event_time_ms)}</small>
+										{/if}
 										{#if stopEvento != null}
 											<small>{esOriginalD1 ? 'STOP FIJO ORIGINAL D1:' : 'STOP ATR 1.6:'} <strong>{formato(stopEvento, 2)}</strong></small>
 											<small>Distancia: {formato(Math.abs(precioEvento - stopEvento), 2)}</small>

@@ -442,6 +442,41 @@ function validarEventoOriginalD1(payload) {
 	}
 }
 
+
+/** @param {unknown} payload */
+function validarEventoPruebaEA(payload) {
+	if (
+		!esObjeto(payload) ||
+		payload.source !== 'estancia_mt5' ||
+		payload.message_type !== 'event' ||
+		payload.schema_version !== 1 ||
+		payload.engine !== 'EA_DIAGNOSTIC' ||
+		payload.event_type !== 'EA_CONNECTION_TEST' ||
+		payload.category !== 'TEST' ||
+		payload.side !== null ||
+		payload.route !== null ||
+		payload.timing !== 'DAILY_CHECK' ||
+		payload.chart_timeframe !== null ||
+		payload.reason !== 'DAILY_CONNECTION_CHECK'
+	) {
+		throw new Error('Evento de prueba EA inválido.');
+	}
+
+	for (const field of ['script_version', 'market', 'tv_symbol', 'event_id', 'setup_id']) {
+		if (typeof payload[field] !== 'string' || !payload[field].length || payload[field].length > 200) {
+			throw new Error(`Campo ${field} inválido en prueba EA.`);
+		}
+	}
+
+	if (
+		typeof payload.market !== 'string' ||
+		!ALLOWED_MARKETS.includes(payload.market) ||
+		!esTiempo(payload.event_time_ms)
+	) {
+		throw new Error('Mercado u hora inválidos en prueba EA.');
+	}
+}
+
 export async function POST({ request, params }) {
 	const requestId = randomUUID();
 	const requestStartedAt = Date.now();
@@ -544,6 +579,8 @@ export async function POST({ request, params }) {
 			try {
 				if (payload.engine === 'ORIGINAL_D1') {
 					validarEventoOriginalD1(payload);
+				} else if (payload.event_type === 'EA_CONNECTION_TEST') {
+					validarEventoPruebaEA(payload);
 				} else {
 					validarEvento(payload);
 				}
