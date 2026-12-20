@@ -9,6 +9,7 @@
 		{ nombre: 'Cotizaciones', ruta: '/crm/cotizaciones' },
 		{ nombre: 'Propuestas', ruta: '/crm/propuestas' },
 		{ nombre: 'Campañas', ruta: '/crm/campanas' },
+		{ nombre: 'Prospección EPI', ruta: '/crm/prospeccion' },
 		{ nombre: 'Actividades', ruta: '/crm/actividades' },
 		{ nombre: 'Recibos', ruta: '/crm/recibos' },
 		{ nombre: 'Reportes', ruta: '/crm/reportes' },
