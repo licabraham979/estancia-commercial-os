@@ -31,6 +31,22 @@
 	let cargandoEventos = $state(false);
 	let errorEventos = $state('');
 	let mensajeEventos = $state('');
+
+	/** Estado independiente del motor ORIGINAL_D1_EARLY. */
+	/** @type {Record<string, any>[]} */
+	let alertasOriginalD1Early = $state([]);
+	/** @type {Record<string, any>[]} */
+	let historialOriginalD1Early = $state([]);
+	let resumenOriginalD1Early = $state({
+		total: 0,
+		approaching: 0,
+		cross_provisional: 0,
+		cross_discarded: 0,
+		confirmed: 0,
+		expired: 0
+	});
+	let cargandoOriginalD1Early = $state(false);
+	let errorOriginalD1Early = $state('');
 	/** @type {Array<any>} */
 	let operaciones = $state([]);
 	let cargandoOperaciones = $state(false);
@@ -149,7 +165,8 @@
 			cargarSnapshots(),
 			cargarEventos(),
 			cargarEvaluacionesTradingZone(),
-			cargarOportunidadesAutonomas()
+			cargarOportunidadesAutonomas(),
+			cargarOriginalD1Early()
 		]).then(() => {});
 
 		actualizacionFuentesEnCurso = tarea;
@@ -220,6 +237,40 @@
 			errorEventos = error instanceof Error ? error.message : 'Error de conexión.';
 		} finally {
 			cargandoEventos = false;
+		}
+	}
+
+
+	async function cargarOriginalD1Early() {
+		if (cargandoOriginalD1Early) return;
+
+		cargandoOriginalD1Early = true;
+		errorOriginalD1Early = '';
+
+		try {
+			const response = await fetch('/api/mt5/original-d1-early', {
+				headers: {
+					Authorization: `Bearer ${await tokenActual()}`
+				}
+			});
+
+			const resultado = await response.json();
+
+			if (!response.ok || !resultado.success) {
+				throw new Error(
+					resultado.error || 'No se pudieron cargar los avisos ORIGINAL D1 EARLY.'
+				);
+			}
+
+			alertasOriginalD1Early = resultado.alertas || [];
+			historialOriginalD1Early = resultado.historial || [];
+			resumenOriginalD1Early = resultado.resumen || resumenOriginalD1Early;
+		} catch (error) {
+			errorOriginalD1Early = error instanceof Error
+				? error.message
+				: 'Error de conexión con ORIGINAL D1 EARLY.';
+		} finally {
+			cargandoOriginalD1Early = false;
 		}
 	}
 
@@ -1499,6 +1550,16 @@
 				Ejecuciones
 				<span>{operaciones.length}</span>
 			</button>
+			<button
+				class:active={pestanaTrading === 'early'}
+				class="trading-tab"
+				role="tab"
+				aria-selected={pestanaTrading === 'early'}
+				on:click={() => pestanaTrading = 'early'}
+			>
+				ORIGINAL D1 EARLY
+				<span>{resumenOriginalD1Early.total}</span>
+			</button>
 		</div>
 
 		{#if pestanaTrading === 'registros' || pestanaTrading === 'oportunidades'}
@@ -1851,6 +1912,117 @@
 					</div>
 				</div>
 				{/if}
+			</div>
+		{:else if pestanaTrading === 'early'}
+			<div class="tab-content">
+				<div class="panel">
+					<div class="panel-heading">
+						<div>
+							<h2>ORIGINAL D1 EARLY</h2>
+							<p>Avisos anticipados independientes. No son entradas ni órdenes de operación.</p>
+						</div>
+						<button class="secondary-button" on:click={cargarOriginalD1Early} disabled={cargandoOriginalD1Early}>
+							{cargandoOriginalD1Early ? 'Actualizando…' : 'Actualizar'}
+						</button>
+					</div>
+
+					{#if errorOriginalD1Early}
+						<div class="mt5-message error">{errorOriginalD1Early}</div>
+					{/if}
+
+					<div class="early-summary">
+						<div class="early-stat"><span>En aproximación</span><strong>{resumenOriginalD1Early.approaching}</strong></div>
+						<div class="early-stat"><span>Cruce provisional</span><strong>{resumenOriginalD1Early.cross_provisional}</strong></div>
+						<div class="early-stat"><span>Cruce descartado</span><strong>{resumenOriginalD1Early.cross_discarded}</strong></div>
+						<div class="early-stat"><span>Confirmados</span><strong>{resumenOriginalD1Early.confirmed}</strong></div>
+						<div class="early-stat"><span>Expirados</span><strong>{resumenOriginalD1Early.expired}</strong></div>
+					</div>
+				</div>
+
+				<div class="panel">
+					<div class="panel-heading">
+						<div>
+							<h2>Estado actual por oportunidad</h2>
+							<p>Último estado persistido de cada oportunidad EARLY.</p>
+						</div>
+						<span class="panel-icon">◷</span>
+					</div>
+
+					{#if cargandoOriginalD1Early && alertasOriginalD1Early.length === 0}
+						<div class="empty-state"><strong>Cargando avisos EARLY…</strong></div>
+					{:else if alertasOriginalD1Early.length > 0}
+						<div class="early-list">
+							{#each alertasOriginalD1Early as alerta (alerta.id)}
+								<article class="early-card">
+									<div class="early-card-heading">
+										<div>
+											<strong>{alerta.market} · {alerta.side}</strong>
+											<small>{alerta.tv_symbol} · Oportunidad {alerta.opportunity_id}</small>
+										</div>
+										<span class="early-status">{alerta.status}</span>
+									</div>
+									<div class="early-values">
+										<span>Precio: <strong>{alerta.event_price ?? '—'}</strong></span>
+										<span>EMA 9: <strong>{alerta.ema9 ?? '—'}</strong></span>
+										<span>EMA 20: <strong>{alerta.ema20 ?? '—'}</strong></span>
+										<span>EMA 200: <strong>{alerta.ema200 ?? '—'}</strong></span>
+										<span>ATR 14: <strong>{alerta.atr14 ?? '—'}</strong></span>
+										<span>Distancia / ATR: <strong>{alerta.distance_atr_ratio ?? '—'}</strong></span>
+									</div>
+									<div class="early-card-footer">
+										<span>Inicio D1: {Number.isFinite(Number(alerta.d1_open_time_ms)) ? new Date(Number(alerta.d1_open_time_ms)).toLocaleString('es-HN') : '—'}</span>
+										<span>Transición #{alerta.last_transition_seq}</span>
+										<span>Actualizado: {new Date(alerta.last_transition_at).toLocaleString('es-HN')}</span>
+									</div>
+									{#if alerta.raw_event?.early_label || alerta.raw_event?.counter_signal_side}
+										<p class="early-note">
+											{alerta.raw_event?.early_label || ''}
+											{#if alerta.raw_event?.counter_signal_side}
+												· Giro contrario: {alerta.raw_event.counter_signal_side}
+											{/if}
+										</p>
+									{/if}
+								</article>
+							{/each}
+						</div>
+					{:else}
+						<div class="empty-state">
+							<div class="empty-icon">◷</div>
+							<strong>Sin avisos ORIGINAL D1 EARLY</strong>
+							<p>Cuando el EA envíe una transición anticipada, aparecerá aquí.</p>
+						</div>
+					{/if}
+				</div>
+
+				<div class="panel">
+					<div class="panel-heading">
+						<div>
+							<h2>Historial de transiciones</h2>
+							<p>Registro cronológico inmutable de los cambios de estado recibidos.</p>
+						</div>
+						<span class="panel-icon">≋</span>
+					</div>
+
+					{#if historialOriginalD1Early.length > 0}
+						<div class="early-history">
+							{#each historialOriginalD1Early as transicion (transicion.id)}
+								<div class="early-history-row">
+									<div>
+										<strong>{alertasOriginalD1Early.find((item) => item.id === transicion.early_alert_id)?.market || 'Oportunidad EARLY'} · {transicion.to_status}</strong>
+										<small>{transicion.from_status || 'Estado inicial'} → {transicion.to_status}</small>
+										{#if transicion.reason}<small>{transicion.reason}</small>{/if}
+									</div>
+									<div class="early-history-meta">
+										<span>Secuencia #{transicion.transition_seq}</span>
+										<span>{new Date(transicion.created_at).toLocaleString('es-HN')}</span>
+									</div>
+								</div>
+							{/each}
+						</div>
+					{:else}
+						<div class="empty-state"><strong>Sin transiciones registradas</strong><p>El historial aparecerá cuando se reciban los primeros avisos.</p></div>
+					{/if}
+				</div>
 			</div>
 		{:else}
 			<div class="tab-content">
@@ -3404,6 +3576,95 @@
 	.reading-hidden-content > small {
 		display: block;
 		margin-top: 5px;
+	}
+
+
+	.early-summary {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+		gap: 10px;
+		margin-top: 18px;
+	}
+	.early-stat {
+		display: grid;
+		gap: 7px;
+		padding: 13px;
+		border: 1px solid #e2e8f0;
+		border-radius: 9px;
+		background: #f8fafc;
+	}
+	.early-stat span, .early-card small, .early-card-footer, .early-history small, .early-history-meta {
+		color: #64748b;
+		font-size: 11px;
+	}
+	.early-stat strong { color: #0f172a; font-size: 21px; }
+	.early-list, .early-history { display: grid; gap: 10px; margin-top: 15px; }
+	.early-card {
+		padding: 14px;
+		border: 1px solid #e2e8f0;
+		border-radius: 9px;
+		background: #fff;
+	}
+	.early-card-heading, .early-card-footer, .early-history-row {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 12px;
+	}
+	.early-card-heading > div, .early-history-row > div:first-child {
+		display: grid;
+		gap: 5px;
+		min-width: 0;
+	}
+	.early-card-heading strong, .early-history-row strong {
+		color: #0f172a;
+		font-size: 12px;
+	}
+	.early-status {
+		padding: 5px 9px;
+		border-radius: 20px;
+		background: #eff6ff;
+		color: #1d4ed8;
+		font-size: 10px;
+		font-weight: 700;
+		white-space: nowrap;
+	}
+	.early-values {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px 18px;
+		margin-top: 13px;
+		color: #64748b;
+		font-size: 11px;
+	}
+	.early-values strong { color: #0f172a; }
+	.early-card-footer {
+		flex-wrap: wrap;
+		margin-top: 12px;
+		padding-top: 10px;
+		border-top: 1px solid #f1f5f9;
+	}
+	.early-note {
+		margin: 10px 0 0;
+		color: #92400e;
+		font-size: 11px;
+	}
+	.early-history-row {
+		padding: 12px 0;
+		border-bottom: 1px solid #f1f5f9;
+	}
+	.early-history-row:last-child { border-bottom: 0; }
+	.early-history-meta {
+		display: grid;
+		gap: 5px;
+		text-align: right;
+		white-space: nowrap;
+	}
+	@media (max-width: 640px) {
+		.early-card-heading, .early-history-row { align-items: flex-start; }
+		.early-card-footer { display: grid; gap: 5px; }
+		.early-history-row { flex-direction: column; }
+		.early-history-meta { text-align: left; }
 	}
 
 </style>
