@@ -1014,28 +1014,53 @@ export async function POST({ request, params }) {
 			}
 		}
 
-		if (etapasPendientes.length > 0) {
-			console.warn('[MT5][TRACE] Respuesta final:', {
+		const etapasRegistradas = [];
+
+		for (const etapa of [...new Set(etapasPendientes)]) {
+			const { data: registro, error: errorRegistro } = await medirRpc(
+				'registrar_trading_lote_etapa',
+				{
+					p_lote_id: lote.id,
+					p_owner_id: ownerId,
+					p_market: payload.market,
+					p_bar_time_ms: payload.bar_time_ms,
+					p_etapa: etapa
+				}
+			);
+
+			if (errorRegistro || registro?.success !== true) {
+				console.error('[MT5] No se pudo registrar una etapa pendiente:', {
+					request_id: requestId,
+					lote_id: lote.id,
+					etapa,
+					error: errorRegistro?.message || registro?.reason || 'Respuesta inválida'
+				});
+
+				return json(
+					{
+						success: false,
+						error: 'No se pudieron registrar todas las etapas pendientes.',
+						lote_id: lote.id,
+						market: payload.market,
+						bar_time_ms: payload.bar_time_ms,
+						pending_stages: etapasPendientes,
+						registered_stages: etapasRegistradas
+					},
+					{ status: 500 }
+				);
+			}
+
+			etapasRegistradas.push(etapa);
+		}
+
+		if (etapasRegistradas.length > 0) {
+			console.info('[MT5] Etapas registradas en cola persistente:', {
 				request_id: requestId,
+				lote_id: lote.id,
 				market: payload.market,
 				bar_time_ms: payload.bar_time_ms,
-				http_status: 503,
-				duration_ms: Date.now() - requestStartedAt,
-				pending_stages: etapasPendientes
+				stages: etapasRegistradas
 			});
-
-			return json(
-				{
-					success: false,
-					retry: true,
-					duplicate: snapshotDuplicado,
-					lote_id: lote.id,
-					market: payload.market,
-					bar_time_ms: payload.bar_time_ms,
-					pending_stages: etapasPendientes
-				},
-				{ status: 503 }
-			);
 		}
 
 		console.info('[MT5][TRACE] Respuesta final:', {

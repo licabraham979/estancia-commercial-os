@@ -85,6 +85,11 @@
 
 	let pestanaTrading = $state('oportunidades');
 
+	let workerEnCurso = $state(false);
+	let workerError = $state('');
+	/** @type {{ reclamadas: number, completadas: number, reintentadas: number, dead: number, pendientes_confirmacion: number, tiempo_ms: number, limite_tiempo_alcanzado: boolean } | null} */
+	let workerResumen = $state(null);
+
 
 	let snapshotActual = $derived(
 		snapshots.find((item) => item.market === mercadoSeleccionado)?.snapshot ?? null
@@ -134,8 +139,8 @@
 		}
 		actualizarTodo();
 		const intervalo = setInterval(() => {
-			void actualizarFuentes();
-		}, 15000);
+			if (!document.hidden) void actualizarFuentes();
+		}, 60000);
 		return () => clearInterval(intervalo);
 	});
 
@@ -630,6 +635,37 @@
 		const { data: { session } } = await supabase.auth.getSession();
 		if (!session?.access_token) throw new Error('No se encontró una sesión activa.');
 		return session.access_token;
+	}
+
+	async function ejecutarWorker() {
+		if (workerEnCurso) return;
+
+		workerEnCurso = true;
+		workerError = '';
+
+		try {
+			const response = await fetch('/api/tradingzone/worker', {
+				method: 'POST',
+				headers: {
+					Authorization: `Bearer ${await tokenActual()}`
+				}
+			});
+
+			const resultado = await response.json();
+
+			if (!response.ok || resultado.success !== true) {
+				throw new Error(resultado.error || 'No se pudo procesar la cola.');
+			}
+
+			workerResumen = resultado;
+			await actualizarFuentes();
+		} catch (error) {
+			workerError = error instanceof Error
+				? error.message
+				: 'Error al ejecutar el worker.';
+		} finally {
+			workerEnCurso = false;
+		}
 	}
 
 	/** @param {any} evento */
@@ -1586,12 +1622,36 @@
 									Eliminar ({seleccionEventos.length})
 								</button>
 							{/if}
+							<button
+								class="secondary-button"
+								on:click={ejecutarWorker}
+								disabled={workerEnCurso}
+							>
+								{workerEnCurso ? 'Procesando cola…' : 'Procesar cola'}
+							</button>
 							<span class="panel-icon">◷</span>
 						</div>
 						{:else}
 							<span class="panel-icon">◎</span>
 						{/if}
 					</div>
+
+					{#if pestanaTrading === 'registros' && workerError}
+						<div class="mt5-message error">{workerError}</div>
+					{:else if pestanaTrading === 'registros' && workerResumen}
+						<div class="mt5-message success">
+							<strong>Resultado del procesamiento:</strong>
+							{workerResumen.reclamadas} reclamadas ·
+							{workerResumen.completadas} completadas ·
+							{workerResumen.reintentadas} reintentadas ·
+							{workerResumen.dead} DEAD ·
+							{workerResumen.pendientes_confirmacion} pendientes de confirmación ·
+							{workerResumen.tiempo_ms} ms
+							{#if workerResumen.limite_tiempo_alcanzado}
+								· Límite de tiempo alcanzado.
+							{/if}
+						</div>
+					{/if}
 
 					{#if errorEventos}
 						<div class="mt5-message error">{errorEventos}</div>
