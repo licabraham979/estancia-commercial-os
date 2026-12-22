@@ -3,64 +3,6 @@ import { env } from '$env/dynamic/private';
 import { supabaseServer } from '$lib/server/supabase.js';
 
 const MERCADOS = ['BTCUSD', 'US100Cash', 'GOLD', 'US30Cash'];
-const TEMPORALIDADES = ['M1', 'M5', 'M15', 'M30'];
-
-/** @param {any[]} velas */
-function calcularContinuidad(velas) {
-	const datos = velas
-		.filter(v => v?.complete && [v.open, v.high, v.low, v.close].every(n => Number.isFinite(Number(n))))
-		.sort((a, b) => a.bar_time_ms - b.bar_time_ms);
-
-	if (datos.length < 15) return null;
-
-	const alpha = 2 / 10;
-	let ema9 = datos.slice(0, 9).reduce((s, v) => s + Number(v.close), 0) / 9;
-	const serieEMA = [];
-
-	for (let i = 9; i < datos.length; i++) {
-		ema9 = Number(datos[i].close) * alpha + ema9 * (1 - alpha);
-		serieEMA.push({ vela: datos[i], ema9 });
-	}
-
-	const rangos = datos.slice(1).map((v, i) => {
-		const anterior = Number(datos[i].close);
-		return Math.max(
-			Number(v.high) - Number(v.low),
-			Math.abs(Number(v.high) - anterior),
-			Math.abs(Number(v.low) - anterior)
-		);
-	});
-
-	if (rangos.length < 14 || serieEMA.length < 2) return null;
-
-	let atr = rangos.slice(0, 14).reduce((s, n) => s + n, 0) / 14;
-	for (let i = 14; i < rangos.length; i++) {
-		atr = (atr * 13 + rangos[i]) / 14;
-	}
-
-	const actual = serieEMA[serieEMA.length - 1];
-	const anterior = serieEMA[serieEMA.length - 2];
-	if (serieEMA.length < 2 || !actual || !anterior) return null;
-	const ema20 = Number(actual.vela.ema?.['20']);
-	const ema20Anterior = Number(anterior.vela.ema?.['20']);
-	const cruceAlcista = anterior.ema9 <= ema20Anterior && actual.ema9 > ema20;
-	const cruceBajista = anterior.ema9 >= ema20Anterior && actual.ema9 < ema20;
-	const close = Number(actual.vela.close);
-
-	return {
-		ema9: actual.ema9,
-		ema20,
-		atr14: atr,
-		multiplicador: 1.6,
-		stopReferenciaCompra: close - atr * 1.6,
-		stopReferenciaVenta: close + atr * 1.6,
-		cruce: cruceAlcista ? 'ALCISTA' : cruceBajista ? 'BAJISTA' : 'SIN CRUCE',
-		direccion: actual.ema9 > ema20 ? 'ALCISTA' : actual.ema9 < ema20 ? 'BAJISTA' : 'NEUTRAL',
-		bar_time_ms: actual.vela.bar_time_ms,
-		velasDisponibles: datos.length
-	};
-}
-
 export async function GET({ request }) {
 	try {
 		const authorization = request.headers.get('authorization');
@@ -81,7 +23,7 @@ export async function GET({ request }) {
 		}
 
 		const resultados = await Promise.all(MERCADOS.map(async market => {
-			const [fila, velas] = await Promise.all([
+			const [fila, continuidad] = await Promise.all([
 				supabaseServer
 					.from('trading_lotes')
 					.select(`
@@ -98,24 +40,15 @@ export async function GET({ request }) {
 					.limit(1)
 					.maybeSingle(),
 
-				supabaseServer.rpc('mt5_velas_continuidad', {
+				supabaseServer.rpc('mt5_continuidad_calculada', {
 					p_owner_id: ownerId,
 					p_market: market
 				})
 			]);
 
 			if (fila.error) throw fila.error;
-			if (velas.error) throw velas.error;
+			if (continuidad.error) throw continuidad.error;
 			if (!fila.data) return { market, snapshot: null };
-
-			/** @type {Record<string, any>} */
-			const continuidad = {};
-
-			for (const tf of TEMPORALIDADES) {
-				continuidad[tf] = calcularContinuidad(
-					velas.data?.[tf] || []
-				);
-			}
 
 			return {
 				market,
@@ -125,7 +58,7 @@ export async function GET({ request }) {
 					received_at: fila.data.received_at,
 					timeframes: fila.data.timeframes,
 					atr_m5: fila.data.atr_m5,
-					continuidad
+					continuidad: continuidad.data || {}
 				}
 			};
 		}));
