@@ -10,6 +10,7 @@ const PRESUPUESTO_MS = 250000;
 const MARGEN_RECLAMACION_MS = 20000;
 const LEASE_SECONDS = 330;
 const RETRY_SECONDS = 60;
+const CONCURRENCY_RETRY_SECONDS = 30;
 const MAX_ATTEMPTS = 3;
 
 /**
@@ -195,6 +196,43 @@ export async function POST({ request }) {
                 }
 
                 const ejecucion = await ejecutarEtapa(tarea);
+
+                if (
+                    !ejecucion.completada &&
+                    ejecucion.resultado?.motivo === 'ACTUALIZACION_EN_CURSO'
+                ) {
+                    const { data: aplazamiento, error: errorAplazamiento } =
+                        await supabaseServer.rpc(
+                            'posponer_trading_lote_etapa',
+                            {
+                                p_id: tarea.id,
+                                p_claim_token: tarea.claim_token,
+                                p_retry_seconds: CONCURRENCY_RETRY_SECONDS
+                            }
+                        );
+
+                    if (errorAplazamiento || !aplazamiento?.success) {
+                        resumen.pendientes_confirmacion++;
+                        resumen.resultados.push({
+                            ...referencia,
+                            estado: 'DEFERRED_CONCURRENCY_PENDING',
+                            detalle: errorAplazamiento?.message ||
+                                aplazamiento?.reason ||
+                                'No se pudo aplazar la tarea.'
+                        });
+                        break;
+                    }
+
+                    resumen.reintentadas++;
+                    resumen.resultados.push({
+                        ...referencia,
+                        estado: 'DEFERRED_CONCURRENCY',
+                        attempts: aplazamiento.attempts,
+                        available_at: aplazamiento.available_at
+                    });
+
+                    break;
+                }
 
                 if (!ejecucion.completada) {
                     throw new Error(
