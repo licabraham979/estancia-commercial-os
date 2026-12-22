@@ -11,16 +11,16 @@ export async function GET({ request }) {
 		}
 
 		const accessToken = authorization.slice(7);
-		const { data, error: authError } =
-			await supabaseServer.auth.getClaims(accessToken);
+		const { data: { user }, error: authError } =
+			await supabaseServer.auth.getUser(accessToken);
 
-		if (authError || !data?.claims?.sub) {
+		if (authError || !user) {
 			return json({ error: 'Sesión no válida.' }, { status: 401 });
 		}
 
 		const ownerId = env.TRADING_SIGNAL_OWNER_ID;
 
-		if (!ownerId || data.claims.sub !== ownerId) {
+		if (!ownerId || user.id !== ownerId) {
 			return json({ error: 'Sin permiso para consultar estos datos.' }, { status: 403 });
 		}
 
@@ -105,7 +105,7 @@ export async function GET({ request }) {
 		if (sourceKeys.length) {
 			const { data: snapshots, error: snapshotsError } = await supabaseServer
 				.from('trading_lotes')
-				.select('source_key, h4:raw_payload->timeframes->H4, d1:raw_payload->timeframes->D1')
+				.select('source_key, raw_payload')
 				.eq('owner_id', ownerId)
 				.eq('source', 'estancia_mt5')
 				.in('source_key', sourceKeys);
@@ -115,7 +115,7 @@ export async function GET({ request }) {
 			snapshotsPorClave = Object.fromEntries(
 				(snapshots || []).map((snapshot) => [
 					snapshot.source_key,
-					{ timeframes: { H4: snapshot.h4, D1: snapshot.d1 } }
+					snapshot.raw_payload
 				])
 			);
 		}
@@ -182,16 +182,16 @@ export async function DELETE({ request }) {
 			return json({ error: 'No autorizado.' }, { status: 401 });
 		}
 
-		const { data: claimsData, error: authError } =
-			await supabaseServer.auth.getClaims(authorization.slice(7));
+		const { data: { user }, error: authError } =
+			await supabaseServer.auth.getUser(authorization.slice(7));
 
-		if (authError || !claimsData?.claims?.sub) {
+		if (authError || !user) {
 			return json({ error: 'Sesión no válida.' }, { status: 401 });
 		}
 
 		const ownerId = env.TRADING_SIGNAL_OWNER_ID;
 
-		if (!ownerId || claimsData.claims.sub !== ownerId) {
+		if (!ownerId || user.id !== ownerId) {
 			return json({ error: 'Sin permiso para eliminar estos datos.' }, { status: 403 });
 		}
 

@@ -111,7 +111,7 @@ export async function GET({ request }) {
 
         const { data: lotes, error: errorLotes } = await supabaseServer
             .from('trading_lotes')
-            .select('bar_time_ms, market:raw_payload->>market, h4:raw_payload->timeframes->H4->trend_state, m30:raw_payload->timeframes->M30->trend_state')
+            .select('raw_payload, bar_time_ms')
             .eq('owner_id', auth.ownerId)
             .eq('source', 'estancia_mt5')
             .eq('chart_timeframe', 'M1')
@@ -128,13 +128,16 @@ export async function GET({ request }) {
         const tendencias = {};
 
         for (const lote of lotes || []) {
-            const market = String(lote.market || '');
+            const payload = lote.raw_payload || {};
+            const market = String(payload.market || '');
 
             if (!mercados.includes(market) || tendencias[market]) continue;
 
+            const timeframes = payload.timeframes || {};
+
             tendencias[market] = {
-                tendencia_h4: tendencia(lote.h4 ?? undefined),
-                tendencia_m30: tendencia(lote.m30 ?? undefined),
+                tendencia_h4: tendencia(timeframes.H4?.trend_state),
+                tendencia_m30: tendencia(timeframes.M30?.trend_state),
                 tendencia_bar_time_ms: lote.bar_time_ms
             };
         }
