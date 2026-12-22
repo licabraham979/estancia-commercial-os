@@ -33,37 +33,37 @@ export async function GET({ request }) {
 
         const mercadosPermitidos = ['BTCUSD', 'GOLD', 'US100Cash', 'US30Cash'];
 
-        // Evaluaciones tradicionales: se conserva la consulta original.
-        const { data, error } = await supabaseServer
-            .from('tradingzone_evaluaciones')
-            .select(`
-                id, mercado, timeframe, setup, signal_side,
-                entry_price, stop_loss, take_profit, risk_reward,
-                motivo, contexto,
-                zona_superior_id, zona_superior_tipo,
-                zona_superior_min, zona_superior_max,
-                zona_inferior_id, zona_inferior_tipo,
-                zona_inferior_min, zona_inferior_max,
-                distancia_zona_superior_atr,
-                distancia_zona_inferior_atr,
-                atr_ratio_m5, atr_estado, evaluated_at
-            `)
-            .eq('owner_id', auth.ownerId)
-            .in('mercado', mercadosPermitidos)
-            .order('evaluated_at', { ascending: false })
-            .limit(100);
+        // Evaluación más reciente por mercado.
+        const columnas = `
+            id, mercado, timeframe, setup, signal_side,
+            entry_price, stop_loss, take_profit, risk_reward,
+            motivo, contexto,
+            zona_superior_id, zona_superior_tipo,
+            zona_superior_min, zona_superior_max,
+            zona_inferior_id, zona_inferior_tipo,
+            zona_inferior_min, zona_inferior_max,
+            distancia_zona_superior_atr,
+            distancia_zona_inferior_atr,
+            atr_ratio_m5, atr_estado, evaluated_at
+        `;
 
-        if (error) throw error;
+        const respuestas = await Promise.all(mercadosPermitidos.map((mercado) =>
+            supabaseServer
+                .from('tradingzone_evaluaciones')
+                .select(columnas)
+                .eq('owner_id', auth.ownerId)
+                .eq('mercado', mercado)
+                .order('evaluated_at', { ascending: false })
+                .limit(1)
+                .maybeSingle()
+        ));
 
-        const ultimaPorMercado = new Map();
+        const fallo = respuestas.find((r) => r.error);
+        if (fallo) throw fallo.error;
 
-        for (const evaluacion of data || []) {
-            if (!ultimaPorMercado.has(evaluacion.mercado)) {
-                ultimaPorMercado.set(evaluacion.mercado, evaluacion);
-            }
-        }
-
-        const evaluaciones = [...ultimaPorMercado.values()];
+        const evaluaciones = respuestas
+            .flatMap((r) => r.data ? [r.data] : [])
+            .sort((a, b) => Date.parse(b.evaluated_at) - Date.parse(a.evaluated_at));
 
         // Estructura tradicional vinculada por ID.
         const idsNiveles = [
@@ -121,10 +121,11 @@ export async function GET({ request }) {
                     first_pivot_time_ms, last_pivot_time_ms,
                     last_touch_time_ms, last_breakout_time_ms,
                     last_retest_time_ms, last_processed_bar_ms,
-                    metrics, updated_at
+                    updated_at
                 `)
                 .eq('owner_id', auth.ownerId)
                 .in('market', mercadosPermitidos)
+                .eq('structure_state', 'ACTIVE')
                 .order('updated_at', { ascending: false })
                 .limit(1000);
 
