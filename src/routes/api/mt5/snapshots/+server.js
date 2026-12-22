@@ -81,43 +81,50 @@ export async function GET({ request }) {
 		}
 
 		const resultados = await Promise.all(MERCADOS.map(async market => {
-			const { data, error } = await supabaseServer
-				.from('trading_lotes')
-				.select('id, script_version, bar_time_ms, raw_payload, received_at')
-				.eq('owner_id', ownerId)
-				.eq('source', 'estancia_mt5')
-				.filter('raw_payload->>market', 'eq', market)
-				.order('bar_time_ms', { ascending: false })
-				.limit(600);
+			const [fila, velas] = await Promise.all([
+				supabaseServer
+					.from('trading_lotes')
+					.select(`
+						script_version,
+						bar_time_ms,
+						received_at,
+						timeframes:raw_payload->timeframes,
+						atr_m5:raw_payload->atr_m5
+					`)
+					.eq('owner_id', ownerId)
+					.eq('source', 'estancia_mt5')
+					.filter('raw_payload->>market', 'eq', market)
+					.order('bar_time_ms', { ascending: false })
+					.limit(1)
+					.maybeSingle(),
 
-			if (error) throw error;
-			if (!data?.length) return { market, snapshot: null };
+				supabaseServer.rpc('mt5_velas_continuidad', {
+					p_owner_id: ownerId,
+					p_market: market
+				})
+			]);
 
-			const ultimo = data[0];
+			if (fila.error) throw fila.error;
+			if (velas.error) throw velas.error;
+			if (!fila.data) return { market, snapshot: null };
+
 			/** @type {Record<string, any>} */
 			const continuidad = {};
 
 			for (const tf of TEMPORALIDADES) {
-				const velas = new Map();
-
-				for (const lote of data) {
-					const vela = lote.raw_payload?.timeframes?.[tf];
-					if (vela?.complete && Number.isFinite(vela.bar_time_ms)) {
-						velas.set(vela.bar_time_ms, vela);
-					}
-				}
-
-				continuidad[tf] = calcularContinuidad([...velas.values()]);
+				continuidad[tf] = calcularContinuidad(
+					velas.data?.[tf] || []
+				);
 			}
 
 			return {
 				market,
 				snapshot: {
-					script_version: ultimo.script_version,
-					bar_time_ms: ultimo.bar_time_ms,
-					received_at: ultimo.received_at,
-					timeframes: ultimo.raw_payload.timeframes,
-					atr_m5: ultimo.raw_payload.atr_m5,
+					script_version: fila.data.script_version,
+					bar_time_ms: fila.data.bar_time_ms,
+					received_at: fila.data.received_at,
+					timeframes: fila.data.timeframes,
+					atr_m5: fila.data.atr_m5,
 					continuidad
 				}
 			};
