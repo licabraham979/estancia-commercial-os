@@ -745,7 +745,7 @@ export async function POST({ request, params }) {
 		if (payload.timeframes?.M1?.complete === true) {
 			const { data: nivelesData, error: nivelesError } =
 				await medirRpc(
-					'refrescar_trading_niveles_ciclo',
+					'refrescar_trading_niveles_ciclo_v2',
 					{
 						p_owner_id: ownerId,
 						p_bar_time_ms: payload.bar_time_ms

@@ -62,7 +62,7 @@ async function ejecutarEtapa(tarea) {
     switch (tarea.etapa) {
         case 'trading_niveles': {
             const { data, error } = await supabaseServer.rpc(
-                'refrescar_trading_niveles_ciclo',
+                'refrescar_trading_niveles_ciclo_v2',
                 {
                     p_owner_id: tarea.owner_id,
                     p_bar_time_ms: tarea.bar_time_ms
