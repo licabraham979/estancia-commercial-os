@@ -47,6 +47,12 @@
 	});
 	let cargandoOriginalD1Early = $state(false);
 	let errorOriginalD1Early = $state('');
+	/** @type {string[]} */
+	let oportunidadesEarlyOcultas = $state([]);
+	let mostrarOcultasEarly = $state(false);
+	let mostrarAuditoriaEarly = $state(false);
+	/** @type {string[]} */
+	let seleccionEarly = $state([]);
 	/** @type {Array<any>} */
 	let operaciones = $state([]);
 	let cargandoOperaciones = $state(false);
@@ -157,6 +163,34 @@
 		oportunidadesOcultas = oportunidadesOcultas.filter((item) => item !== id);
 		localStorage.setItem('tradingzone_oportunidades_ocultas', JSON.stringify(oportunidadesOcultas));
 	}
+
+	/** @param {string} id @param {boolean} seleccionada */
+	function seleccionarEarly(id, seleccionada) {
+		seleccionEarly = seleccionada
+			? [...new Set([...seleccionEarly, id])]
+			: seleccionEarly.filter((item) => item !== id);
+	}
+
+	function ocultarSeleccionadasEarly() {
+		oportunidadesEarlyOcultas = [...new Set([...oportunidadesEarlyOcultas, ...seleccionEarly])];
+		localStorage.setItem('original_d1_early_ocultas', JSON.stringify(oportunidadesEarlyOcultas));
+		seleccionEarly = [];
+	}
+
+	/** @param {string} id */
+	function restaurarEarly(id) {
+		oportunidadesEarlyOcultas = oportunidadesEarlyOcultas.filter((item) => item !== id);
+		localStorage.setItem('original_d1_early_ocultas', JSON.stringify(oportunidadesEarlyOcultas));
+	}
+
+	onMount(() => {
+		try {
+			const guardadas = JSON.parse(localStorage.getItem('original_d1_early_ocultas') || '[]');
+			oportunidadesEarlyOcultas = Array.isArray(guardadas) ? guardadas : [];
+		} catch {
+			oportunidadesEarlyOcultas = [];
+		}
+	});
 
 	/** @type {Promise<void> | null} */
 	let actualizacionFuentesEnCurso = null;
@@ -2005,6 +2039,20 @@
 							<h2>Estado actual por oportunidad</h2>
 							<p>Último estado persistido de cada oportunidad EARLY.</p>
 						</div>
+						<div class="autonomous-controls">
+							<span class="autonomous-count">{alertasOriginalD1Early.filter((a) => ['APPROACHING', 'CROSS_PROVISIONAL'].includes(a.status)).length} activas</span>
+							<button class="secondary-button" on:click={() => mostrarAuditoriaEarly = !mostrarAuditoriaEarly}>
+								{mostrarAuditoriaEarly ? 'Ocultar auditoría' : 'Mostrar auditoría'}
+							</button>
+							<button class="secondary-button" on:click={() => { mostrarOcultasEarly = !mostrarOcultasEarly; seleccionEarly = []; }}>
+								{mostrarOcultasEarly ? 'Volver a oportunidades' : `Mostrar ocultas (${oportunidadesEarlyOcultas.length})`}
+							</button>
+							{#if !mostrarOcultasEarly}
+								<button class="secondary-button" disabled={seleccionEarly.length === 0} on:click={ocultarSeleccionadasEarly}>
+									Ocultar seleccionadas ({seleccionEarly.length})
+								</button>
+							{/if}
+						</div>
 						<span class="panel-icon">◷</span>
 					</div>
 
@@ -2012,9 +2060,17 @@
 						<div class="empty-state"><strong>Cargando avisos EARLY…</strong></div>
 					{:else if alertasOriginalD1Early.length > 0}
 						<div class="early-list">
-							{#each alertasOriginalD1Early as alerta (alerta.id)}
+							{#each alertasOriginalD1Early.filter((a) => (mostrarAuditoriaEarly || mostrarOcultasEarly || ['APPROACHING', 'CROSS_PROVISIONAL'].includes(a.status)) && (mostrarOcultasEarly ? oportunidadesEarlyOcultas.includes(a.id) : !oportunidadesEarlyOcultas.includes(a.id))) as alerta (alerta.id)}
 								<article class="early-card">
 									<div class="early-card-heading">
+										{#if mostrarOcultasEarly}
+											<button class="secondary-button" on:click={() => restaurarEarly(alerta.id)}>Restaurar</button>
+										{:else}
+											<label class="autonomous-select">
+											<input type="checkbox" checked={seleccionEarly.includes(alerta.id)} on:change={(event) => seleccionarEarly(alerta.id, event.currentTarget.checked)} />
+											<span>Seleccionar</span>
+										</label>
+										{/if}
 										<div>
 											<strong>{alerta.market} · {alerta.side}</strong>
 											<small>{alerta.tv_symbol} · Oportunidad {alerta.opportunity_id}</small>
