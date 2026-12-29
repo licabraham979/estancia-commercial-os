@@ -75,6 +75,45 @@
 	/** @type {string[]} */
 	let seleccionOportunidadesTradingZone = $state([]);
 
+	/** @param {string | null | undefined} side */
+	function etiquetaLadoEarly(side) {
+		if (side === 'BUY') return 'COMPRA';
+		if (side === 'SELL') return 'VENTA';
+		return side || 'DIRECCIÓN NO DISPONIBLE';
+	}
+
+	/** @param {string} status @param {string | null | undefined} side @param {string} [reason] */
+	function etiquetaEstadoEarly(status, side, reason = '') {
+		const lado = etiquetaLadoEarly(side);
+		switch (status) {
+			case 'APPROACHING':
+				return `APROXIMANDO CRUCE · ${lado} FAVORABLE`;
+			case 'CROSS_PROVISIONAL':
+				return `CRUCE PROVISIONAL · ${lado} FAVORABLE`;
+			case 'CONFIRMED':
+				return `CRUCE CONFIRMADO · ${lado}`;
+			case 'EXPIRED':
+				if (reason === 'APPROACHING_CONDITION_LOST') return 'NO LLEGÓ AL CRUCE';
+				if (reason === 'EXPIRED_BY_COUNTER_SIGNAL') return 'CANCELADA POR SEÑAL CONTRARIA';
+				return 'OPORTUNIDAD FINALIZADA';
+			default:
+				return status || 'ESTADO NO DISPONIBLE';
+		}
+	}
+
+	/** @param {string} reason */
+	function etiquetaMotivoEarly(reason) {
+		/** @type {Record<string, string>} */
+		const motivos = {
+			EMA_DISTANCE_CONTRACTING: 'Distancia entre medias en contracción',
+			APPROACHING_CONDITION_LOST: 'No llegó al cruce: perdió la condición de aproximación',
+			EXPIRED_BY_COUNTER_SIGNAL: 'Cancelada por señal contraria',
+			HTTP_TEST_FROM_MT5: 'Prueba HTTP enviada desde MT5',
+			HTTP_CONNECTIVITY_TEST: 'Prueba de conectividad HTTP'
+		};
+		return motivos[reason] || reason;
+	}
+
 	/** @param {string} id @param {boolean} seleccionada */
 	function seleccionarOportunidadTradingZone(id, seleccionada) {
 		seleccionOportunidadesTradingZone = seleccionada
@@ -2072,10 +2111,10 @@
 										</label>
 										{/if}
 										<div>
-											<strong>{alerta.market} · {alerta.side}</strong>
+											<strong>{alerta.market} · {etiquetaLadoEarly(alerta.side)}</strong>
 											<small>{alerta.tv_symbol} · Oportunidad {alerta.opportunity_id}</small>
 										</div>
-										<span class="early-status">{alerta.status}</span>
+										<span class="early-status">{etiquetaEstadoEarly(alerta.status, alerta.side, alerta.raw_event?.reason || alerta.reason)}</span>
 									</div>
 									<div class="early-values">
 										<span>Precio: <strong>{alerta.event_price ?? '—'}</strong></span>
@@ -2124,9 +2163,9 @@
 							{#each historialOriginalD1Early as transicion (transicion.id)}
 								<div class="early-history-row">
 									<div>
-										<strong>{alertasOriginalD1Early.find((item) => item.id === transicion.early_alert_id)?.market || 'Oportunidad EARLY'} · {transicion.to_status}</strong>
-										<small>{transicion.from_status || 'Estado inicial'} → {transicion.to_status}</small>
-										{#if transicion.reason}<small>{transicion.reason}</small>{/if}
+										<strong>{alertasOriginalD1Early.find((item) => item.id === transicion.early_alert_id)?.market || 'Oportunidad EARLY'} · {etiquetaEstadoEarly(transicion.to_status, alertasOriginalD1Early.find((item) => item.id === transicion.early_alert_id)?.side, transicion.reason)}</strong>
+										<small>{transicion.from_status ? etiquetaEstadoEarly(transicion.from_status, alertasOriginalD1Early.find((item) => item.id === transicion.early_alert_id)?.side) : 'Estado inicial'} → {etiquetaEstadoEarly(transicion.to_status, alertasOriginalD1Early.find((item) => item.id === transicion.early_alert_id)?.side, transicion.reason)}</small>
+										{#if transicion.reason}<small>{etiquetaMotivoEarly(transicion.reason)}</small>{/if}
 									</div>
 									<div class="early-history-meta">
 										<span>Secuencia #{transicion.transition_seq}</span>
