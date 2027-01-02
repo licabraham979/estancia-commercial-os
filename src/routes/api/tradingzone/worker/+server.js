@@ -197,10 +197,15 @@ export async function POST({ request }) {
 
                 const ejecucion = await ejecutarEtapa(tarea);
 
+                const estadoEsperaDatos =
+                    ejecucion.resultado?.status === 'WAITING_FOR_DATA' ||
+                    ejecucion.resultado?.status === 'WAITING_FOR_HISTORY';
+
                 const estadoTransitorio =
                     ejecucion.resultado?.status === 'LOCKED' ||
                     ejecucion.resultado?.status === 'WAITING_FOR_MARKETS' ||
-                    ejecucion.resultado?.motivo === 'ACTUALIZACION_EN_CURSO';
+                    ejecucion.resultado?.motivo === 'ACTUALIZACION_EN_CURSO' ||
+                    estadoEsperaDatos;
 
                 if (!ejecucion.completada && estadoTransitorio) {
                     const { data: aplazamiento, error: errorAplazamiento } =
@@ -209,7 +214,9 @@ export async function POST({ request }) {
                             {
                                 p_id: tarea.id,
                                 p_claim_token: tarea.claim_token,
-                                p_retry_seconds: CONCURRENCY_RETRY_SECONDS
+                                p_retry_seconds: estadoEsperaDatos
+                                    ? 300
+                                    : CONCURRENCY_RETRY_SECONDS
                             }
                         );
 
@@ -235,7 +242,14 @@ export async function POST({ request }) {
                         available_at: aplazamiento.available_at
                     });
 
-                    // No reclamar otra tarea durante esta ronda.
+                    // Las esperas de datos no deben bloquear otras etapas.
+                    // El aplazamiento de 300 s evita reclamar esta tarea
+                    // nuevamente dentro del presupuesto de esta ejecución.
+                    if (estadoEsperaDatos) {
+                        continue;
+                    }
+
+                    // Se conserva el comportamiento para bloqueos de concurrencia.
                     break;
                 }
 
