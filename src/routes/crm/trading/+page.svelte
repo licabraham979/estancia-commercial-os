@@ -3,10 +3,10 @@
 	import { supabase } from '$lib/supabase/client';
 
 	const mercados = [
-		{ nombre: 'US30', simbolo: 'CAPITALCOM:US30', descripcion: 'Dow Jones', inicial: '30', color: 'blue' },
-		{ nombre: 'US100', simbolo: 'SKILLING:US100', descripcion: 'Nasdaq 100', inicial: '100', color: 'purple' },
-		{ nombre: 'ORO', simbolo: 'OANDA:XAUUSD', descripcion: 'Gold / USD', inicial: 'Au', color: 'gold' },
-		{ nombre: 'BITCOIN', simbolo: 'CRYPTO:BTCUSD', descripcion: 'Bitcoin / USD', inicial: '₿', color: 'orange' }
+		{ market: 'US30Cash', nombre: 'US30', simbolo: 'CAPITALCOM:US30', descripcion: 'Dow Jones', inicial: '30', color: 'blue' },
+		{ market: 'US100Cash', nombre: 'US100', simbolo: 'SKILLING:US100', descripcion: 'Nasdaq 100', inicial: '100', color: 'purple' },
+		{ market: 'GOLD', nombre: 'ORO', simbolo: 'OANDA:XAUUSD', descripcion: 'Gold / USD', inicial: 'Au', color: 'gold' },
+		{ market: 'BTCUSD', nombre: 'BITCOIN', simbolo: 'CRYPTO:BTCUSD', descripcion: 'Bitcoin / USD', inicial: '₿', color: 'orange' }
 	];
 
 	/** @type {Array<{market: string, snapshot: any}>} */
@@ -15,6 +15,12 @@
 	let temporalidadSeleccionada = $state('M1');
 	let cargandoSnapshots = $state(false);
 	let errorSnapshots = $state('');
+
+	let ahora = $state(Date.now());
+	let desfaseServidorMs = $derived(calcularDesfaseServidorMs());
+	let estadosMercados = $derived(
+		mercados.map((mercado) => calcularEstadoMercado(mercado.market))
+	);
 	/** @type {Array<any>} */
 	let eventos = $state([]);
 	/** @type {Array<any>} */
@@ -184,6 +190,7 @@
 		}
 		actualizarTodo();
 		const intervalo = setInterval(() => {
+			ahora = Date.now();
 			if (!document.hidden) void actualizarFuentes();
 		}, 60000);
 		return () => clearInterval(intervalo);
@@ -1131,6 +1138,104 @@
 		};
 	}
 
+	/**
+	 * Estima el desfase del reloj MT5 respecto a UTC usando BTCUSD.
+	 * Es una aproximación; no modifica los timestamps originales.
+	 * @returns {number | null}
+	 */
+	function calcularDesfaseServidorMs() {
+		const btc = snapshots.find((item) => item.market === 'BTCUSD')?.snapshot;
+		if (!btc) return null;
+
+		const barTime = Number(btc.timeframes?.M1?.bar_time_ms ?? btc.bar_time_ms);
+		const receivedAt = Date.parse(btc.received_at || '');
+
+		if (!Number.isFinite(barTime) || barTime <= 0 || !Number.isFinite(receivedAt)) return null;
+
+		const edadRecepcion = ahora - receivedAt;
+		if (edadRecepcion < -5 * 60000 || edadRecepcion > 24 * 60 * 60000) return null;
+
+		const diferencia = barTime - receivedAt;
+		const intervaloZona = 30 * 60000;
+		const desfase = Math.round(diferencia / intervaloZona) * intervaloZona;
+
+		if (Math.abs(desfase) > 14 * 60 * 60000) return null;
+		if (Math.abs(diferencia - desfase) > 15 * 60000) return null;
+
+		return desfase;
+	}
+
+	/** @param {number} minutos */
+	function formatoAntiguedad(minutos) {
+		if (minutos < 1) return 'menos de 1 min';
+		const total = Math.floor(minutos);
+		if (total < 60) return `${total} min`;
+
+		const horas = Math.floor(total / 60);
+		const resto = total % 60;
+		if (horas < 24) return resto ? `${horas} h ${resto} min` : `${horas} h`;
+
+		const dias = Math.floor(horas / 24);
+		const horasRestantes = horas % 24;
+		return horasRestantes ? `${dias} d ${horasRestantes} h` : `${dias} d`;
+	}
+
+	/** @param {string} market */
+	function calcularEstadoMercado(market) {
+		const snapshot = snapshots.find((item) => item.market === market)?.snapshot;
+		const barTime = Number(snapshot?.timeframes?.M1?.bar_time_ms ?? snapshot?.bar_time_ms);
+		const recepcion = snapshot?.received_at || null;
+
+		if (!snapshot || !Number.isFinite(barTime) || barTime <= 0) {
+			return { codigo: 'sin-datos', etiqueta: 'SIN DATOS', detalle: 'No hay snapshot M1 disponible', recepcion };
+		}
+
+		if (desfaseServidorMs === null) {
+			return {
+				codigo: 'reloj-sin-validar',
+				etiqueta: 'RELOJ SIN VALIDAR',
+				detalle: 'Esperando una referencia horaria fiable de BTCUSD',
+				recepcion
+			};
+		}
+
+		const edadMs = ahora - (barTime - desfaseServidorMs);
+		if (edadMs < -2 * 60000) {
+			return {
+				codigo: 'reloj-sin-validar',
+				etiqueta: 'RELOJ SIN VALIDAR',
+				detalle: 'La vela aparece en el futuro tras normalizar el reloj',
+				recepcion
+			};
+		}
+
+		const edad = Math.max(0, edadMs) / 60000;
+		const detalle = `Última vela M1: hace ${formatoAntiguedad(edad)}`;
+
+		if (edad <= 5) return { codigo: 'actualizado', etiqueta: 'ACTUALIZADO', detalle, recepcion };
+		if (edad <= 10) return { codigo: 'demora', etiqueta: 'DEMORA', detalle, recepcion };
+		if (edad <= 15) return { codigo: 'desactualizado', etiqueta: 'DESACTUALIZADO', detalle, recepcion };
+		if (edad <= 30) return { codigo: 'posible-cerrado', etiqueta: 'POSIBLE CERRADO', detalle, recepcion };
+
+		return {
+			codigo: 'sin-datos',
+			etiqueta: 'SIN DATOS',
+			detalle: `${detalle} · sesión no verificada`,
+			recepcion
+		};
+	}
+
+	function etiquetaDesfaseServidor() {
+		if (desfaseServidorMs === null) return 'Reloj del bróker sin validar';
+		if (desfaseServidorMs === 0) return 'Reloj del bróker estimado: UTC';
+
+		const minutos = Math.round(Math.abs(desfaseServidorMs) / 60000);
+		const horas = Math.floor(minutos / 60);
+		const resto = minutos % 60;
+		const zona = resto ? `${horas}:${String(resto).padStart(2, '0')}` : `${horas}`;
+		return `Reloj del bróker estimado: UTC${desfaseServidorMs > 0 ? '+' : '-'}${zona}`;
+	}
+
 	/** @param {string | number | null | undefined} valor */
 	function fecha(valor) {
 		if (!valor) return 'Sin recepción';
@@ -1167,21 +1272,27 @@
 		<div class="section-heading">
 			<div>
 				<h2>Mercados vigilados</h2>
-				<p>Activos incluidos en el indicador Estancia Trading.</p>
+				<p>Antigüedad de velas M1 · {etiquetaDesfaseServidor()} · sesión no confirmada.</p>
 			</div>
 			<span class="section-count">04 MERCADOS</span>
 		</div>
 
 		<div class="market-grid">
-			{#each mercados as mercado}
-				<article class={`market-card ${mercado.color}`}>
+			{#each mercados as mercado, i}
+				{@const estado = estadosMercados[i]}
+				<article class={`market-card ${mercado.color} estado-${estado.codigo}`}>
 					<div class="market-top">
 						<div class="market-symbol">{mercado.inicial}</div>
-						<span class="market-state">EN SEGUIMIENTO</span>
+						<span class="market-state">{estado.etiqueta}</span>
 					</div>
-
 					<h3>{mercado.nombre}</h3>
 					<p>{mercado.descripcion}</p>
+					<div class="market-freshness">
+						<span>{estado.detalle}</span>
+						{#if estado.recepcion}
+							<small>Última recepción: {fecha(estado.recepcion)}</small>
+						{/if}
+					</div>
 					<div class="market-footer">
 						<span>{mercado.simbolo}</span>
 						<span class="market-arrow">↗</span>
@@ -2487,7 +2598,32 @@
 		font-weight: 800;
 		letter-spacing: 0.6px;
 		color: #64748b;
+		text-align: right;
 	}
+
+	.market-freshness {
+		display: flex;
+		flex-direction: column;
+		gap: 5px;
+		min-height: 36px;
+		margin-top: 12px;
+		font-size: 10px;
+		line-height: 1.45;
+		color: #475569;
+		overflow-wrap: anywhere;
+	}
+
+	.market-freshness small {
+		font-size: 9px;
+		color: #94a3b8;
+	}
+
+	.estado-actualizado .market-state { color: #15803d; }
+	.estado-demora .market-state { color: #b45309; }
+	.estado-desactualizado .market-state { color: #c2410c; }
+	.estado-posible-cerrado .market-state { color: #7c3aed; }
+	.estado-sin-datos .market-state { color: #b91c1c; }
+	.estado-reloj-sin-validar .market-state { color: #64748b; }
 
 	.market-card h3 {
 		margin: 0 0 4px;
