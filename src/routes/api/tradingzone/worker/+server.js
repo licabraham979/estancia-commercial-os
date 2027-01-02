@@ -197,10 +197,12 @@ export async function POST({ request }) {
 
                 const ejecucion = await ejecutarEtapa(tarea);
 
-                if (
-                    !ejecucion.completada &&
-                    ejecucion.resultado?.motivo === 'ACTUALIZACION_EN_CURSO'
-                ) {
+                const estadoTransitorio =
+                    ejecucion.resultado?.status === 'LOCKED' ||
+                    ejecucion.resultado?.status === 'WAITING_FOR_MARKETS' ||
+                    ejecucion.resultado?.motivo === 'ACTUALIZACION_EN_CURSO';
+
+                if (!ejecucion.completada && estadoTransitorio) {
                     const { data: aplazamiento, error: errorAplazamiento } =
                         await supabaseServer.rpc(
                             'posponer_trading_lote_etapa',
@@ -215,7 +217,7 @@ export async function POST({ request }) {
                         resumen.pendientes_confirmacion++;
                         resumen.resultados.push({
                             ...referencia,
-                            estado: 'DEFERRED_CONCURRENCY_PENDING',
+                            estado: 'DEFERRED_TRANSIENT_PENDING',
                             detalle: errorAplazamiento?.message ||
                                 aplazamiento?.reason ||
                                 'No se pudo aplazar la tarea.'
@@ -226,11 +228,14 @@ export async function POST({ request }) {
                     resumen.reintentadas++;
                     resumen.resultados.push({
                         ...referencia,
-                        estado: 'DEFERRED_CONCURRENCY',
+                        estado: 'DEFERRED_TRANSIENT',
+                        motivo: ejecucion.resultado?.status ||
+                            ejecucion.resultado?.motivo,
                         attempts: aplazamiento.attempts,
                         available_at: aplazamiento.available_at
                     });
 
+                    // No reclamar otra tarea durante esta ronda.
                     break;
                 }
 
